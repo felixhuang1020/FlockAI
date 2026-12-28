@@ -1,10 +1,11 @@
 import { requireCurrentUser } from "@/features/auth/current-user"
 import { ProfileForm } from "@/features/auth/profile-form"
+import { CopyActorId } from "@/features/im/copy-actor-id"
 
 export const metadata = { title: "个人资料 · FlockAI" }
 
 export default async function ProfilePage() {
-  const { user } = await requireCurrentUser()
+  const { user, actor } = await requireCurrentUser()
   return (
     <main className="flex max-w-lg flex-col gap-6">
       <h1 className="text-3xl font-semibold tracking-tight">个人资料</h1>
@@ -13,6 +14,7 @@ export default async function ProfilePage() {
           <dt className="font-medium">登录邮箱</dt>
           <dd className="text-muted-foreground">{user.email}</dd>
         </dl>
+        <CopyActorId id={actor.id} />
         <ProfileForm name={user.name} />
       </div>
     </main>

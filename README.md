@@ -14,7 +14,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 
 产品理念参考现代即时通信与 AI 协作产品，但 FlockAI 是独立设计的项目，不隶属于或复制 WhatsApp、Grok Bot、Teamily AI。
 
-> **M1 已通过本地验收和 GitHub Actions。** Web 支持邮箱注册、登录、退出、个人资料和受保护的工作区。聊天和 Agent 功能按路线图交付，当前未发布版本。
+> **M2 提供一对一纯文本私聊。** 登录后可通过对方分享的 Actor ID 发起私聊，收发消息并在重连后恢复历史。群聊、好友和 Agent 功能按路线图交付，当前未发布版本。
 
 ## 产品目标
 
@@ -79,11 +79,13 @@ flowchart TD
 ## 当前项目结构
 
 ```text
-apps/web            Next.js Web、账户页面和工作区
-apps/server         Hono API、认证、资料及健康检查
+apps/web            Next.js Web、账户页面和私聊工作区
+apps/server         Hono API、认证、WebSocket 和 outbox 投递
 packages/auth       Better Auth 服务端配置
 packages/database   Drizzle schema、迁移和用户身份查询
-packages/protocol   Web 与 API 共享的 Zod 契约
+packages/im         私聊、会话权限和消息协议映射
+packages/protocol   REST 与 WebSocket 的共享 Zod 契约
+packages/sdk        浏览器私聊 API、事件连接和消息合并
 tests               独立 PostgreSQL 集成测试和 Playwright E2E
 packages/shared     请求超时工具
 .github/workflows   GitHub Actions 工作流
@@ -106,59 +108,63 @@ bun run db:migrate
 bun run dev
 ```
 
-从首页进入注册或登录，登录后可进入工作区和个人资料页。登录和资料请求使用与 Web 相同的浏览器来源，由 Next.js 转发给 Hono。打开 [Web 健康检查页](http://127.0.0.1:3000/)。页面会从浏览器请求 [API 存活端点](http://127.0.0.1:3001/api/v1/healthz)，并允许重新检查或在失败后重试。用 `127.0.0.1` 访问默认 Web 地址，使浏览器来源匹配 `APP_ORIGIN`。
+从首页进入注册或登录，登录后可进入工作区和个人资料页。登录、资料与私聊 HTTP 请求使用与 Web 相同的浏览器来源，由 Next.js 转发给 Hono。打开 [Web 健康检查页](http://127.0.0.1:3000/)。页面会从浏览器请求 [API 存活端点](http://127.0.0.1:3001/api/v1/healthz)，并允许重新检查或在失败后重试。用 `127.0.0.1` 访问默认 Web 地址，使浏览器来源匹配 `APP_ORIGIN`。
 
 ```bash
 curl -fsS http://127.0.0.1:3001/api/v1/healthz
 curl -fsS http://127.0.0.1:3001/api/v1/readyz
 ```
 
-`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且 M1 认证表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
+`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且当前认证、私聊数据表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表，M2 迁移增加会话、成员、消息和 outbox。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
 
 前台按 Ctrl+C 停止 Web 和 API，再运行 `docker compose stop postgres` 停止开发数据库，数据保存在命名卷中。若端口冲突，调整下表中对应配置。改 PostgreSQL 端口时同步修改 `DATABASE_URL`。
 
 ### 环境变量
 
-| 变量                                       | 默认值或要求                     | 用途                                                       |
-| ------------------------------------------ | -------------------------------- | ---------------------------------------------------------- |
-| `POSTGRES_PASSWORD`                        | 首次启动前设置                   | Compose 初始化开发数据库所用密码。已有卷沿用初始化时的密码 |
-| `POSTGRES_PORT`                            | `55432`                          | 主机回环地址上的 PostgreSQL 端口                           |
-| `DATABASE_URL`                             | 必填                             | API 就绪检查和迁移使用的服务端连接串                       |
-| `PORT`                                     | `3000`                           | Web 端口，修改后同步更新 `APP_ORIGIN`                      |
-| `APP_ORIGIN`                               | `http://127.0.0.1:3000`          | Hono 允许的单个 Web 来源                                   |
-| `SERVER_PORT`                              | `3001`                           | API 端口，修改后同步更新 `NEXT_PUBLIC_API_ORIGIN`          |
-| `BETTER_AUTH_URL`                          | 默认沿用 `APP_ORIGIN`            | 浏览器可访问的认证来源，必须与 `APP_ORIGIN` 一致           |
-| `BETTER_AUTH_SECRET`                       | 必填                             | 服务端认证密钥，至少 32 个字符                             |
-| `INTERNAL_API_ORIGIN`                      | `http://127.0.0.1:<SERVER_PORT>` | Web 转发认证与资料请求时使用的服务端 API 地址              |
-| `AUTH_RATE_WINDOW_SECONDS`                 | `60`                             | 注册和登录限流时长                                         |
-| `AUTH_SIGN_UP_LIMIT`、`AUTH_SIGN_IN_LIMIT` | `10`、`20`                       | 每个 API 进程在窗口内允许的注册和登录请求数                |
-| `NEXT_PUBLIC_API_ORIGIN`                   | `http://127.0.0.1:3001`          | 浏览器访问的公开 API 地址，生产构建时写入 Web 构建产物     |
+| 变量                                        | 默认值或要求                                       | 用途                                                        |
+| ------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
+| `POSTGRES_PASSWORD`                         | 首次启动前设置                                     | Compose 初始化开发数据库所用密码。已有卷沿用初始化时的密码  |
+| `POSTGRES_PORT`                             | `55432`                                            | 主机回环地址上的 PostgreSQL 端口                            |
+| `DATABASE_URL`                              | 必填                                               | API 就绪检查和迁移使用的服务端连接串                        |
+| `PORT`                                      | `3000`                                             | Web 端口，修改后同步更新 `APP_ORIGIN`                       |
+| `APP_ORIGIN`                                | `http://127.0.0.1:3000`                            | Hono 允许的单个 Web 来源                                    |
+| `SERVER_PORT`                               | `3001`                                             | API 端口，修改后同步更新公开 API 和 WebSocket 地址          |
+| `BETTER_AUTH_URL`                           | 默认沿用 `APP_ORIGIN`                              | 浏览器可访问的认证来源，必须与 `APP_ORIGIN` 一致            |
+| `BETTER_AUTH_SECRET`                        | 必填                                               | 服务端认证密钥，至少 32 个字符                              |
+| `INTERNAL_API_ORIGIN`                       | `http://127.0.0.1:<SERVER_PORT>`                   | Web 转发 HTTP 请求使用的 API 地址，构建和运行时保持一致     |
+| `AUTH_RATE_WINDOW_SECONDS`                  | `60`                                               | 注册和登录限流时长                                          |
+| `AUTH_SIGN_UP_LIMIT`、`AUTH_SIGN_IN_LIMIT`  | `10`、`20`                                         | 每个 API 进程在窗口内允许的注册和登录请求数                 |
+| `NEXT_PUBLIC_API_ORIGIN`                    | `http://127.0.0.1:3001`                            | 浏览器访问的公开 API 地址，生产构建时写入 Web 构建产物      |
+| `NEXT_PUBLIC_WS_ORIGIN`                     | HTTP 页面沿用公开 API 地址，HTTPS 页面使用同源 WSS | 浏览器使用的 WebSocket 来源，构建时注入                     |
+| `IM_PAGE_SIZE`                              | `30`                                               | 会话和消息的默认分页大小，单页最多 100 条                   |
+| `IM_MESSAGE_LENGTH`、`IM_WRITES_PER_MINUTE` | `4000`、`120`                                      | 正文长度上限以及单个 Actor 每分钟可发起的私聊和发送请求总数 |
+| `IM_SOCKETS_PER_ACTOR`、`IM_MAX_SOCKETS`    | `8`、`256`                                         | 单个 Actor 和单个 API 进程的 WebSocket 连接上限             |
 
 `.env` 仅在本机保存，服务端凭据不得放到 `NEXT_PUBLIC_*` 变量中。开发环境服务绑定主机回环地址。生产模式要求 HTTPS。注册与登录按端点在单个 API 进程内共享限流额度，客户端提交的转发 IP 头不参与限流。M1 支持修改显示名，邮件验证与找回密码仍待安排。
 
 ### 常用命令
 
-| 命令                       | 功能                                       |
-| -------------------------- | ------------------------------------------ |
-| `bun run dev`              | 同时启动 Web 和 API                        |
-| `bun run build`            | 先构建 Hono API，再构建 Next.js Web        |
-| `bun run typecheck`        | 检查所有工作区的 TypeScript                |
-| `bun run lint`             | 执行 Biome lint                            |
-| `bun run format:check`     | 检查 Biome 格式                            |
-| `bun run test`             | 测试 API、协议、环境配置及超时行为         |
-| `bun run test:integration` | 使用独立 PostgreSQL 测试 M1 API 和安全边界 |
-| `bun run test:e2e`         | 使用 Chromium 验证两个用户的浏览器流程     |
-| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照      |
-| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库           |
+| 命令                       | 功能                                           |
+| -------------------------- | ---------------------------------------------- |
+| `bun run dev`              | 同时启动 Web 和 API                            |
+| `bun run build`            | 先构建 Hono API，再构建 Next.js Web            |
+| `bun run typecheck`        | 检查所有工作区的 TypeScript                    |
+| `bun run lint`             | 执行 Biome lint                                |
+| `bun run format:check`     | 检查 Biome 格式                                |
+| `bun run test`             | 测试 API、协议、环境配置及超时行为             |
+| `bun run test:integration` | 使用独立 PostgreSQL 测试认证、消息与 WebSocket |
+| `bun run test:e2e`         | 使用 Chromium 验证双用户认证、私聊和断线恢复   |
+| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照          |
+| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库               |
 
-### M1 验收环境
+### 本地验收环境
 
-下面的命令使用独立 Compose 项目和数据库。首次启动该测试项目时执行 `createdb`。验收结束后可用 `docker compose -p flockai-m1-test stop postgres` 停止容器。
+下面的命令使用独立 Compose 项目和数据库。首次启动该测试项目时执行 `createdb`。验收结束后可用 `docker compose -p flockai-local-test stop postgres` 停止容器。
 
 ```bash
 export POSTGRES_PASSWORD=flockai-test-only POSTGRES_PORT=55433
-docker compose -p flockai-m1-test up -d --wait postgres
-docker compose -p flockai-m1-test exec -T postgres createdb -U flockai flockai_test
+docker compose -p flockai-local-test up -d --wait postgres
+docker compose -p flockai-local-test exec -T postgres createdb -U flockai flockai_test
 export TEST_DATABASE_URL="postgresql://flockai:${POSTGRES_PASSWORD}@127.0.0.1:55433/flockai_test"
 DATABASE_URL="$TEST_DATABASE_URL" bun run db:migrate
 bun run test:integration
@@ -168,7 +174,23 @@ bun run test:e2e
 
 集成与 E2E 脚本要求 `TEST_DATABASE_URL` 是回环地址上的 `flockai_test` 数据库。Playwright 临时使用 Web 端口 3300 和 API 端口 3301。运行前停掉同一工作目录中的其他 Next.js 开发进程。
 
-验收结果见 [M1 进度](./ROADMAP.md#5-m1--用户与认证系统w2)。
+验收结果见 [M2 进度](./ROADMAP.md#6-m2--即时通信核心w34)。
+
+### 发起私聊
+
+对方从个人资料页复制 Actor ID 并主动分享给你。将 ID 粘贴到工作区的「对方的 Actor ID」并发起私聊。消息只支持纯文本。浏览器收到持久化确认后显示发送成功，失败后可使用原消息 ID 重试。
+
+![FlockAI 私聊工作区，使用本地验收数据](./docs/images/m2-workspace.jpg)
+
+| 方法和路径                                | 用途                                                                              |
+| ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `GET /api/v1/conversations`               | 当前成员的会话列表，支持 `afterId` 和 `limit`                                     |
+| `POST /api/v1/conversations`              | 提交 `peerActorId` 创建或取得同一个私聊                                           |
+| `GET /api/v1/conversations/:id/messages`  | 按序号读取历史，`beforeSeq` 向前翻页，`afterSeq` 用于补拉                         |
+| `POST /api/v1/conversations/:id/messages` | 提交 `text` 和 `clientMessageId`，同键同文重试返回原消息                          |
+| `WS /api/v1/ws`                           | 用现有会话 Cookie 和 `APP_ORIGIN` 握手，支持 `subscribe`、`unsubscribe` 和 `ping` |
+
+事件信封包含 `version`、`eventId`、`type`、`conversationId`、`occurredAt` 和 `payload`。工作区通过 `conversation.changed` 更新列表，已订阅的会话通过 `message.created` 接收消息。消息 `seq` 使用十进制字符串。重连后通过 HTTP 补拉，PostgreSQL 保存权威历史。运行一个 Hono 进程处理 outbox，HTTPS 部署时由同源代理将 `/api/v1/ws` 的 WSS 升级转发至 Hono。[M2 投递设计](./docs/adr/0001-m2-message-delivery.md)
 
 ## 自托管（M7 目标）
 

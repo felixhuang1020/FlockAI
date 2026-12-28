@@ -42,7 +42,9 @@ test("two users can authenticate and edit their own profiles", async ({
     await page.getByRole("link", { name: "个人资料" }).click()
     await page.getByLabel("显示名").fill("Alice updated")
     await page.getByRole("button", { name: "保存资料" }).click()
-    await expect(page.getByRole("status")).toHaveText("资料已保存。")
+    await expect(page.locator("form").getByRole("status")).toHaveText(
+      "资料已保存。",
+    )
     await page.reload()
     await expect(page.getByLabel("显示名")).toHaveValue("Alice updated")
 

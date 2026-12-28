@@ -1,29 +1,43 @@
 import type { Auth } from "@flockai/auth"
 import type { Database } from "@flockai/database"
+import type { Im } from "@flockai/im"
 import {
   type ApiError,
   type HealthResponse,
   healthPath,
-  type Me,
   type ReadinessResponse,
   readinessPath,
 } from "@flockai/protocol"
 import { Hono } from "hono"
 import { cors } from "hono/cors"
 import { requestId } from "hono/request-id"
-import { mountIdentityRoutes } from "./identity-routes"
+import type { ImConfig } from "./config"
+import { type IdentityEnv, mountIdentityRoutes } from "./identity-routes"
+import { mountImRoutes } from "./im-routes"
+import type { Realtime } from "./realtime"
 
 export function createApp(
   appOrigin: string,
   checkDatabase: () => Promise<void>,
   identity?: { auth: Auth; db: Database },
+  messaging?: { im: Im; realtime: Realtime; limits: ImConfig },
 ) {
-  const app = new Hono<{ Variables: { requestId: string; identity: Me } }>()
+  const app = new Hono<IdentityEnv>()
   app.use("*", requestId({ headerName: "" }))
   const healthCors = cors({ origin: [appOrigin], allowMethods: ["GET"] })
   app.use(healthPath, healthCors)
   app.use(readinessPath, healthCors)
-  if (identity) mountIdentityRoutes(app, { ...identity, appOrigin })
+  if (identity) {
+    mountIdentityRoutes(app, {
+      ...identity,
+      appOrigin,
+      onSignOut: messaging?.realtime.revokeSession,
+    })
+    if (messaging) {
+      mountImRoutes(app, { ...identity, ...messaging, appOrigin })
+      messaging.realtime.mount(app)
+    }
+  }
 
   app.get(healthPath, (c) => {
     c.header("Cache-Control", "no-store")

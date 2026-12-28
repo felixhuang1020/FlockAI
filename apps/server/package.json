@@ -7,9 +7,11 @@
     "build": "bun build src/index.ts --target bun --outdir dist"
   },
   "dependencies": {
+    "@flockai/auth": "workspace:*",
     "@flockai/database": "workspace:*",
+    "@flockai/im": "workspace:*",
     "@flockai/protocol": "workspace:*",
-    "hono": "5.0.6",
-    "@flockai/auth": "workspace:*"
+    "@hono/bun": "1.0.3",
+    "hono": "5.0.6"
   }
 }

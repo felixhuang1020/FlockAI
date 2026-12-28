@@ -3,6 +3,7 @@ import { SQL } from "bun"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/bun-sql"
 import { readDatabaseUrl } from "./config"
+
 export { ensureHumanActor, updateDisplayName } from "./identity"
 export { authSchema } from "./schema"
 
@@ -32,11 +33,15 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
             and to_regclass('flockai.sessions') is not null
             and to_regclass('flockai.accounts') is not null
             and to_regclass('flockai.verifications') is not null
-            and to_regclass('flockai.actors') is not null as migrated`,
+            and to_regclass('flockai.actors') is not null
+            and to_regclass('flockai.conversations') is not null
+            and to_regclass('flockai.conversation_members') is not null
+            and to_regclass('flockai.messages') is not null
+            and to_regclass('flockai.outbox_events') is not null as migrated`,
         )
         .then(([row]) => {
           if (!row?.migrated) {
-            throw new Error("Authentication database migration is required")
+            throw new Error("Database migrations are required")
           }
         })
         .finally(() => {
@@ -49,3 +54,14 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
     close: () => client.close({ timeout: 2 }),
   }
 }
+
+export {
+  insertDirect,
+  insertMessage,
+  isConversationMember,
+  listDirectRows,
+  listMessageRows,
+  type MessageRow,
+  markEventDelivered,
+  readOutboxBatch,
+} from "./im"

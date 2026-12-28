@@ -1,0 +1,10 @@
+{
+  "name": "@flockai/im",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@flockai/database": "workspace:*",
+    "@flockai/protocol": "workspace:*"
+  }
+}

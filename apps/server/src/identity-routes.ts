@@ -17,13 +17,13 @@ import type { Context, Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { createMiddleware } from "hono/factory"
 
-type IdentityEnv = { Variables: { requestId: string; identity: Me } }
+export type IdentityEnv = { Variables: { requestId: string; identity: Me } }
 
-function failure(
-  c: Context<IdentityEnv>,
+export function failure<E extends IdentityEnv>(
+  c: Context<E>,
   code: string,
   message: string,
-  status: 400 | 401 | 403 | 413,
+  status: 400 | 401 | 403 | 404 | 409 | 413 | 429,
 ) {
   return c.json(
     { code, message, requestId: c.get("requestId") } satisfies ApiError,
@@ -31,11 +31,8 @@ function failure(
   )
 }
 
-export function mountIdentityRoutes(
-  app: Hono<IdentityEnv>,
-  { auth, db, appOrigin }: { auth: Auth; db: Database; appOrigin: string },
-) {
-  const requireOrigin = createMiddleware<IdentityEnv>(async (c, next) => {
+export function fromOrigin(appOrigin: string) {
+  return createMiddleware<IdentityEnv>(async (c, next) => {
     c.header("Cache-Control", "no-store")
     if (c.req.header("Origin") !== appOrigin) {
       return failure(
@@ -47,6 +44,36 @@ export function mountIdentityRoutes(
     }
     await next()
   })
+}
+
+export function authenticated(auth: Auth, db: Database) {
+  return createMiddleware<IdentityEnv>(async (c, next) => {
+    c.header("Cache-Control", "private, no-store")
+    const session = await auth.api.getSession({ headers: c.req.raw.headers })
+    if (!session)
+      return failure(c, "UNAUTHENTICATED", "Sign in is required", 401)
+    const { id, name, email } = session.user
+    const actor = await ensureHumanActor(db, id)
+    c.set("identity", { user: { id, name, email }, actor })
+    await next()
+  })
+}
+
+export function mountIdentityRoutes(
+  app: Hono<IdentityEnv>,
+  {
+    auth,
+    db,
+    appOrigin,
+    onSignOut,
+  }: {
+    auth: Auth
+    db: Database
+    appOrigin: string
+    onSignOut?: (sessionId: string) => void
+  },
+) {
+  const requireOrigin = fromOrigin(appOrigin)
 
   const limitBody = bodyLimit({
     maxSize: 8_192,
@@ -96,20 +123,16 @@ export function mountIdentityRoutes(
 
   mountCredentials("/sign-up/email", signUpSchema)
   mountCredentials("/sign-in/email", signInSchema)
-  app.post(`${authPath}/sign-out`, requireOrigin, limitBody, (c) =>
-    reply(c, c.req.raw),
-  )
-
-  const requireIdentity = createMiddleware<IdentityEnv>(async (c, next) => {
-    c.header("Cache-Control", "private, no-store")
-    const session = await auth.api.getSession({ headers: c.req.raw.headers })
-    if (!session)
-      return failure(c, "UNAUTHENTICATED", "Sign in is required", 401)
-    const { id, name, email } = session.user
-    const actor = await ensureHumanActor(db, id)
-    c.set("identity", { user: { id, name, email }, actor })
-    await next()
+  app.post(`${authPath}/sign-out`, requireOrigin, limitBody, async (c) => {
+    const current = onSignOut
+      ? await auth.api.getSession({ headers: c.req.raw.headers })
+      : null
+    const response = await reply(c, c.req.raw)
+    if (response.ok && current) onSignOut?.(current.session.id)
+    return response
   })
+
+  const requireIdentity = authenticated(auth, db)
 
   app.get(mePath, requireIdentity, (c) => c.json(c.get("identity")))
   app.patch(mePath, requireOrigin, limitBody, requireIdentity, async (c) => {
@@ -143,7 +166,7 @@ function authFailure(status: number, path: string) {
   ] as const
 }
 
-async function readJson(c: Context<IdentityEnv>): Promise<unknown> {
+export async function readJson(c: Context<IdentityEnv>): Promise<unknown> {
   if (
     c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase() !==
     "application/json"

@@ -29,6 +29,7 @@ export default defineConfig({
         SERVER_PORT: "3301",
         INTERNAL_API_ORIGIN: apiOrigin,
         NEXT_PUBLIC_API_ORIGIN: apiOrigin,
+        NEXT_PUBLIC_WS_ORIGIN: apiOrigin,
       },
     },
   ],
