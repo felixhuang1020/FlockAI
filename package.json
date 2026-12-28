@@ -1,0 +1,28 @@
+{
+  "name": "flockai",
+  "version": "0.0.1",
+  "private": true,
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --parallel dev:web dev:server",
+    "dev:web": "bun --env-file=.env --filter @flockai/web dev",
+    "dev:server": "bun --env-file=.env --filter @flockai/server dev",
+    "build": "bun --filter @flockai/server build && bun --env-file=.env --filter @flockai/web build",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p apps/web/tsconfig.json",
+    "lint": "biome lint .",
+    "format:check": "biome format .",
+    "test": "bun test apps packages",
+    "db:generate": "bun --filter @flockai/database db:generate",
+    "db:migrate": "bun --env-file=.env --filter @flockai/database db:migrate"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/bun": "1.4.5",
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

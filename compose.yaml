@@ -1,0 +1,21 @@
+name: flockai
+
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: flockai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a local password in .env}
+      POSTGRES_DB: flockai
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "flockai", "-d", "flockai"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  postgres-data:

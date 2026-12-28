@@ -1,0 +1,193 @@
+# FlockAI
+
+**Open-source AI Native Messenger**
+
+Where humans and AI flock together.
+
+让人与 AI 在同一个空间中交流、协作和完成任务。
+
+[工程规范](./AGENTS.md) · [开发路线](./ROADMAP.md)
+
+## 项目介绍
+
+FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即时通信平台。它将真人私聊、多人群聊和 AI Agent 放在统一的会话系统中，让 Agent 像团队成员一样参与讨论、调用工具并辅助完成任务。
+
+产品理念参考现代即时通信与 AI 协作产品，但 FlockAI 是独立设计的项目，不隶属于或复制 WhatsApp、Grok Bot、Teamily AI。
+
+> **当前状态为 M0 工程初始化。** 当前可运行 Web 健康检查页、Hono API 和开发 PostgreSQL。M0 的本地验收已通过，GitHub Actions 尚未运行。注册、聊天和 Agent 功能按路线图交付，当前未发布版本。
+
+## 产品目标
+
+| 能力       | 说明                                   | 目标版本 |
+| ---------- | -------------------------------------- | -------- |
+| 即时通信   | 好友、私聊、群聊、实时消息、未读及历史 | v0.1.0   |
+| AI 私聊    | Agent 配置、多模型、流式输出、工具调用 | v0.2.0   |
+| AI 群协作  | 群组中的真人与 Agent、@Agent、共享回复 | v0.3.0   |
+| 图片与文件 | 私有对象存储、授权附件                 | v0.4.0   |
+| 自托管     | Docker Compose、迁移、配置与部署指南   | v0.4.0   |
+| 原生客户端 | Tauri / Expo                           | 后续候选 |
+
+第一版不包含音视频、端到端加密、无人监督的自主多 Agent 调度、企业 SSO 或计费。Agent 默认只在会话授权范围内处理必要上下文及允许的工具。
+
+### 使用场景（目标）
+
+- 与朋友或同事进行普通实时聊天。
+- 创建专门用于研究、写作或开发的 AI Agent，与它私聊。
+- 将不同 Agent 邀请进同一项目群，通过 @ 明确发起任务，让成员共享 AI 回复。
+- 在个人或团队服务器上自托管，并通过配置切换模型供应商。
+
+## 技术栈
+
+| 模块                 | 选型                                               |
+| -------------------- | -------------------------------------------------- |
+| 语言、包管理与工作区 | TypeScript、Bun、Bun Workspaces                    |
+| Web                  | Next.js App Router、React、Tailwind CSS、shadcn/ui |
+| 客户端状态           | TanStack Query、Zustand                            |
+| API 与实时消息       | Hono + Bun、REST、WebSocket                        |
+| Agent                | Vercel AI SDK、Zod、受控 MCP                       |
+| 存储                 | PostgreSQL、Drizzle ORM、Redis                     |
+| 任务                 | BullMQ + Redis                                     |
+| 认证                 | Better Auth                                        |
+| 附件                 | S3 兼容存储 / MinIO                                |
+| 测试                 | bun:test、Playwright                               |
+| 部署                 | Docker Compose                                     |
+
+M0 固定 Bun 1.4.5、Next.js 16.5.3、Hono 5.0.6、Drizzle ORM 0.45.4 和 PostgreSQL 18.7。应用依赖由 `bun.lock` 锁定。表中其他能力按里程碑引入。
+
+## 架构（目标）
+
+```mermaid
+flowchart TD
+    User["Human / Web Client"] --> Web["Next.js Web"]
+    Web -->|"Authenticated REST"| Server["Hono Server"]
+    Server -->|"Authorized WS events"| Web
+    Server --> DB[("PostgreSQL")]
+    DB --> Outbox["Outbox Dispatcher"]
+    Outbox --> Redis[("Redis / BullMQ")]
+    Redis --> Worker["Agent Worker"]
+    Worker --> SDK["Vercel AI SDK"]
+    SDK --> Models["Model Providers"]
+    SDK --> Tools["Authorized Tools / MCP"]
+    Worker --> DB
+    Worker -->|"Authorized real-time events"| Redis
+    Redis --> Server
+    Server --> Files[("S3 / MinIO")]
+```
+
+目标设计采用模块化单体与独立任务 Worker。PostgreSQL 持久化会话、消息和运行状态；Redis 支持队列和跨进程分发；WebSocket 推送实时事件。真人消息与 Agent 消息共享统一的身份和消息协议，群成员收到同一次 AI 执行的结果。
+
+## 当前项目结构
+
+```text
+apps/web            Next.js Web 和 API 健康检查页
+apps/server         Hono API、存活与就绪端点
+packages/database   Drizzle 配置、迁移和 PostgreSQL 就绪探测
+packages/protocol   Web 与 API 共享的 Zod 契约
+packages/shared     请求超时工具
+.github/workflows   GitHub Actions 工作流
+```
+
+根包名为 `flockai`，内部包统一使用 `@flockai/*`。
+
+## 本地开发
+
+准备 Git、Bun 1.4.5 和可连接到 Docker daemon 的 Docker Compose。在项目根目录执行以下命令。首次复制配置后，先在 `.env` 中设置本地 PostgreSQL 密码，并在 `DATABASE_URL` 中填写同一密码的 URL 编码形式。
+
+```bash
+bun install --frozen-lockfile
+test -e .env || cp .env.example .env
+```
+
+```bash
+docker compose up -d --wait postgres
+bun run db:migrate
+bun run dev
+```
+
+打开 [Web 健康检查页](http://127.0.0.1:3000/)。页面会从浏览器请求 [API 存活端点](http://127.0.0.1:3001/api/v1/healthz)，并允许重新检查或在失败后重试。用 `127.0.0.1` 访问默认 Web 地址，使浏览器来源匹配 `APP_ORIGIN`。
+
+```bash
+curl -fsS http://127.0.0.1:3001/api/v1/healthz
+curl -fsS http://127.0.0.1:3001/api/v1/readyz
+```
+
+`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且首份迁移已应用时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
+
+前台按 Ctrl+C 停止 Web 和 API，再运行 `docker compose stop postgres` 停止开发数据库，数据保存在命名卷中。若端口冲突，调整下表中对应配置。改 PostgreSQL 端口时同步修改 `DATABASE_URL`。
+
+### 环境变量
+
+| 变量                     | 默认值或要求            | 用途                                                       |
+| ------------------------ | ----------------------- | ---------------------------------------------------------- |
+| `POSTGRES_PASSWORD`      | 首次启动前设置          | Compose 初始化开发数据库所用密码。已有卷沿用初始化时的密码 |
+| `POSTGRES_PORT`          | `55432`                 | 主机回环地址上的 PostgreSQL 端口                           |
+| `DATABASE_URL`           | 必填                    | API 就绪检查和迁移使用的服务端连接串                       |
+| `PORT`                   | `3000`                  | Web 端口，修改后同步更新 `APP_ORIGIN`                      |
+| `APP_ORIGIN`             | `http://127.0.0.1:3000` | Hono 允许的单个 Web 来源                                   |
+| `SERVER_PORT`            | `3001`                  | API 端口，修改后同步更新 `NEXT_PUBLIC_API_ORIGIN`          |
+| `NEXT_PUBLIC_API_ORIGIN` | `http://127.0.0.1:3001` | 浏览器访问的公开 API 地址，生产构建时写入 Web 构建产物     |
+
+`.env` 仅在本机保存，服务端凭据不得放到 `NEXT_PUBLIC_*` 变量中。M0 的 PostgreSQL、Web 与 API 均绑定到主机回环地址。
+
+### 常用命令
+
+| 命令                   | 功能                                  |
+| ---------------------- | ------------------------------------- |
+| `bun run dev`          | 同时启动 Web 和 API                   |
+| `bun run build`        | 先构建 Hono API，再构建 Next.js Web   |
+| `bun run typecheck`    | 检查所有工作区的 TypeScript           |
+| `bun run lint`         | 执行 Biome lint                       |
+| `bun run format:check` | 检查 Biome 格式                       |
+| `bun run test`         | 测试 API、协议、环境配置及超时行为    |
+| `bun run db:generate`  | 从 Drizzle schema 生成 SQL 迁移和快照 |
+| `bun run db:migrate`   | 将已审查的迁移应用到配置的数据库      |
+
+验收在 macOS arm64、Bun 1.4.5 和 OrbStack Docker Compose 上复跑。结果见 [M0 进度](./ROADMAP.md#4-m0--工程初始化w1)。
+
+## 自托管（M7 目标）
+
+计划提供单机 Docker Compose 方式，包含 Web、Server、Worker、PostgreSQL、Redis 及对象存储。正式部署之前需要：
+
+1. 复制配置示例并生成正确的服务端凭据。
+2. 配置持久卷、备份、恢复与受审查的数据库迁移。
+3. 配置 HTTPS/WSS、访问来源、资源配额和安全边界。
+4. 确认健康检查与多用户/AI 聊天测试通过。
+5. 根据实测部署文档执行升级。
+
+没有端到端加密并不意味着可以公开消息数据；FlockAI 计划实施资源级授权、传输加密、私有附件和最小化 AI 上下文传输。
+
+当前阶段不提供声称已验证的生产部署命令或镜像地址。
+
+## 路线图
+
+| 里程碑 | 目标                   |
+| ------ | ---------------------- |
+| M0–M1  | 工程基础、用户与认证   |
+| M2–M3  | 真人即时通信           |
+| M4–M5  | Agent Harness、AI 私聊 |
+| M6     | 人机群体协作           |
+| M7     | 开源 MVP 发布          |
+
+详见 [ROADMAP.md](./ROADMAP.md)。里程碑目标 16 周，保守个人开发周期 20–24 周；版本均为规划，不代表已发布。
+
+## 贡献
+
+欢迎讨论产品、架构、安全及实现方案。项目开发以 [AGENTS.md](./AGENTS.md) 为工程规范，建议：
+
+1. 选择 ROADMAP 中的任务或先提交问题说明。
+2. 确认范围、测试方式与验收标准。
+3. 小步实现，补齐测试及受影响文档。
+4. 使用 Conventional Commits 风格的提交信息。
+5. 不提交密钥、私聊记录、构建产物或未授权的第三方资产。
+
+正式贡献指南及 PR 流程在发布前补全。重大设计、数据迁移、权限及许可证变更先由维护者确认。
+
+## 安全
+
+如果发现权限绕过、数据泄露或密钥暴露等漏洞，请避免在公开 issue 中披露可利用细节。专用安全报告渠道与 SECURITY.md 将在 M7 前建立；在此之前应通过维护者认可的私密渠道联系。
+
+AI Agent 默认使用最小权限。模型提示词不能授予权限；工具调用、消息订阅和文件访问必须由服务器验证。
+
+## 许可证
+
+拟采用 Apache-2.0。最终以维护者确认后的正式 LICENSE 文件为准；在该文件正式建立之前，不应将本 README 视为授予开源许可。依赖及第三方材料的许可须独立核查。

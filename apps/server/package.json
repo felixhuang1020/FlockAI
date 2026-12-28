@@ -1,0 +1,14 @@
+{
+  "name": "@flockai/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "build": "bun build src/index.ts --target bun --outdir dist"
+  },
+  "dependencies": {
+    "@flockai/database": "workspace:*",
+    "@flockai/protocol": "workspace:*",
+    "hono": "5.0.6"
+  }
+}
