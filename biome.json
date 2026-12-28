@@ -5,6 +5,7 @@
       "**",
       "!**/.next",
       "!**/dist",
+      "!**/test-results",
       "!**/next-env.d.ts",
       "!**/drizzle/meta",
       "!bun.lock"

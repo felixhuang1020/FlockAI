@@ -1,3 +1,5 @@
+import { defaultAuthLimits } from "@flockai/auth"
+
 export function readServerConfig(env: Record<string, string | undefined>) {
   const origin = URL.parse(env.APP_ORIGIN ?? "http://127.0.0.1:3000")
   if (
@@ -14,4 +16,46 @@ export function readServerConfig(env: Record<string, string | undefined>) {
   }
 
   return { appOrigin: origin.origin, port }
+}
+
+export function readAuthConfig(
+  env: Record<string, string | undefined>,
+  appOrigin: string,
+) {
+  const authUrl = URL.parse(env.BETTER_AUTH_URL ?? appOrigin)
+  if (!authUrl || authUrl.href !== `${appOrigin}/`) {
+    throw new Error("BETTER_AUTH_URL must match APP_ORIGIN")
+  }
+  if (env.NODE_ENV === "production" && authUrl.protocol !== "https:") {
+    throw new Error("Authentication requires an HTTPS origin in production")
+  }
+
+  const secret = env.BETTER_AUTH_SECRET?.trim()
+  if (
+    !secret ||
+    secret.length < 32 ||
+    secret === "replace-with-a-random-32-character-secret"
+  ) {
+    throw new Error(
+      "BETTER_AUTH_SECRET must be a generated secret of at least 32 characters",
+    )
+  }
+  const positiveInteger = (key: string, fallback: number) => {
+    const value = Number(env[key] ?? fallback)
+    if (!Number.isSafeInteger(value) || value < 1)
+      throw new Error(`${key} must be a positive integer`)
+    return value
+  }
+  return {
+    authOrigin: authUrl.origin,
+    secret,
+    limits: {
+      windowSeconds: positiveInteger(
+        "AUTH_RATE_WINDOW_SECONDS",
+        defaultAuthLimits.windowSeconds,
+      ),
+      signUp: positiveInteger("AUTH_SIGN_UP_LIMIT", defaultAuthLimits.signUp),
+      signIn: positiveInteger("AUTH_SIGN_IN_LIMIT", defaultAuthLimits.signIn),
+    },
+  }
 }

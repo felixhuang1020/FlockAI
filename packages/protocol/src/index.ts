@@ -14,3 +14,24 @@ export const apiErrorSchema = z.object({
 export type HealthResponse = z.infer<typeof healthSchema>
 export type ReadinessResponse = z.infer<typeof readinessSchema>
 export type ApiError = z.infer<typeof apiErrorSchema>
+
+export const authPath = "/api/auth"
+export const mePath = "/api/v1/me"
+
+const displayName = z.string().trim().min(1).max(80)
+const email = z.string().trim().toLowerCase().max(254).pipe(z.email())
+const password = z.string().min(8).max(128)
+
+export const signUpSchema = z.strictObject({
+  name: displayName,
+  email,
+  password,
+})
+export const signInSchema = z.strictObject({ email, password })
+export const profileUpdateSchema = z.strictObject({ name: displayName })
+export const meSchema = z.object({
+  user: z.object({ id: z.string(), name: displayName, email }),
+  actor: z.object({ id: z.uuid(), type: z.literal("human") }),
+})
+
+export type Me = z.infer<typeof meSchema>

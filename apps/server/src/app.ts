@@ -1,21 +1,29 @@
+import type { Auth } from "@flockai/auth"
+import type { Database } from "@flockai/database"
 import {
   type ApiError,
   type HealthResponse,
-  type ReadinessResponse,
   healthPath,
+  type Me,
+  type ReadinessResponse,
   readinessPath,
 } from "@flockai/protocol"
 import { Hono } from "hono"
 import { cors } from "hono/cors"
 import { requestId } from "hono/request-id"
+import { mountIdentityRoutes } from "./identity-routes"
 
 export function createApp(
   appOrigin: string,
   checkDatabase: () => Promise<void>,
+  identity?: { auth: Auth; db: Database },
 ) {
-  const app = new Hono()
+  const app = new Hono<{ Variables: { requestId: string; identity: Me } }>()
   app.use("*", requestId({ headerName: "" }))
-  app.use("/api/v1/*", cors({ origin: [appOrigin], allowMethods: ["GET"] }))
+  const healthCors = cors({ origin: [appOrigin], allowMethods: ["GET"] })
+  app.use(healthPath, healthCors)
+  app.use(readinessPath, healthCors)
+  if (identity) mountIdentityRoutes(app, { ...identity, appOrigin })
 
   app.get(healthPath, (c) => {
     c.header("Cache-Control", "no-store")

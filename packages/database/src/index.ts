@@ -3,7 +3,15 @@ import { SQL } from "bun"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/bun-sql"
 import { readDatabaseUrl } from "./config"
-import { flockai } from "./schema"
+export { ensureHumanActor, updateDisplayName } from "./identity"
+export { authSchema } from "./schema"
+
+export function openDatabase(databaseUrl: string | undefined) {
+  const client = new SQL(readDatabaseUrl(databaseUrl), { connectionTimeout: 5 })
+  return { db: drizzle(client), close: () => client.close({ timeout: 2 }) }
+}
+
+export type Database = ReturnType<typeof openDatabase>["db"]
 
 export function openReadinessProbe(databaseUrl: string | undefined) {
   const client = new SQL(readDatabaseUrl(databaseUrl), {
@@ -20,11 +28,15 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
     check: () => {
       pending ??= db
         .execute<{ migrated: boolean }>(
-          sql`select to_regnamespace(${flockai.schemaName}) is not null as migrated`,
+          sql`select to_regclass('flockai.users') is not null
+            and to_regclass('flockai.sessions') is not null
+            and to_regclass('flockai.accounts') is not null
+            and to_regclass('flockai.verifications') is not null
+            and to_regclass('flockai.actors') is not null as migrated`,
         )
         .then(([row]) => {
           if (!row?.migrated) {
-            throw new Error("Initial database migration is required")
+            throw new Error("Authentication database migration is required")
           }
         })
         .finally(() => {

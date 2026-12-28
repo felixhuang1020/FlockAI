@@ -14,7 +14,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 
 产品理念参考现代即时通信与 AI 协作产品，但 FlockAI 是独立设计的项目，不隶属于或复制 WhatsApp、Grok Bot、Teamily AI。
 
-> **当前状态为 M0 工程初始化。** 当前可运行 Web 健康检查页、Hono API 和开发 PostgreSQL。M0 已通过本地验收和 GitHub Actions。注册、聊天和 Agent 功能按路线图交付，当前未发布版本。
+> **当前状态为 M1 本地验收。** Web 支持邮箱注册、登录、退出、个人资料和受保护的工作区。聊天和 Agent 功能按路线图交付，当前未发布版本。
 
 ## 产品目标
 
@@ -52,7 +52,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 | 测试                 | bun:test、Playwright                               |
 | 部署                 | Docker Compose                                     |
 
-M0 固定 Bun 1.4.5、Next.js 16.5.3、Hono 5.0.6、Drizzle ORM 0.45.4 和 PostgreSQL 18.7。应用依赖由 `bun.lock` 锁定。表中其他能力按里程碑引入。
+M0 固定 Bun 1.4.5、Next.js 16.5.3、Hono 5.0.6、Drizzle ORM 0.45.4 和 PostgreSQL 18.7。M1 使用 Better Auth 1.7.32 和 Playwright 1.66.1。应用依赖由 `bun.lock` 锁定。表中其他能力按里程碑引入。
 
 ## 架构（目标）
 
@@ -79,10 +79,12 @@ flowchart TD
 ## 当前项目结构
 
 ```text
-apps/web            Next.js Web 和 API 健康检查页
-apps/server         Hono API、存活与就绪端点
-packages/database   Drizzle 配置、迁移和 PostgreSQL 就绪探测
+apps/web            Next.js Web、账户页面和工作区
+apps/server         Hono API、认证、资料及健康检查
+packages/auth       Better Auth 服务端配置
+packages/database   Drizzle schema、迁移和用户身份查询
 packages/protocol   Web 与 API 共享的 Zod 契约
+tests               独立 PostgreSQL 集成测试和 Playwright E2E
 packages/shared     请求超时工具
 .github/workflows   GitHub Actions 工作流
 ```
@@ -91,7 +93,7 @@ packages/shared     请求超时工具
 
 ## 本地开发
 
-准备 Git、Bun 1.4.5 和可连接到 Docker daemon 的 Docker Compose。在项目根目录执行以下命令。首次复制配置后，先在 `.env` 中设置本地 PostgreSQL 密码，并在 `DATABASE_URL` 中填写同一密码的 URL 编码形式。
+准备 Git、Bun 1.4.5 和可连接到 Docker daemon 的 Docker Compose。在项目根目录执行以下命令。首次复制配置后，在 `.env` 中设置本地 PostgreSQL 密码，在 `DATABASE_URL` 中填写同一密码的 URL 编码形式。运行 `openssl rand -hex 32` 生成 `BETTER_AUTH_SECRET` 并填入 `.env`。
 
 ```bash
 bun install --frozen-lockfile
@@ -104,45 +106,69 @@ bun run db:migrate
 bun run dev
 ```
 
-打开 [Web 健康检查页](http://127.0.0.1:3000/)。页面会从浏览器请求 [API 存活端点](http://127.0.0.1:3001/api/v1/healthz)，并允许重新检查或在失败后重试。用 `127.0.0.1` 访问默认 Web 地址，使浏览器来源匹配 `APP_ORIGIN`。
+从首页进入注册或登录，登录后可进入工作区和个人资料页。登录和资料请求使用与 Web 相同的浏览器来源，由 Next.js 转发给 Hono。打开 [Web 健康检查页](http://127.0.0.1:3000/)。页面会从浏览器请求 [API 存活端点](http://127.0.0.1:3001/api/v1/healthz)，并允许重新检查或在失败后重试。用 `127.0.0.1` 访问默认 Web 地址，使浏览器来源匹配 `APP_ORIGIN`。
 
 ```bash
 curl -fsS http://127.0.0.1:3001/api/v1/healthz
 curl -fsS http://127.0.0.1:3001/api/v1/readyz
 ```
 
-`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且首份迁移已应用时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
+`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且 M1 认证表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
 
 前台按 Ctrl+C 停止 Web 和 API，再运行 `docker compose stop postgres` 停止开发数据库，数据保存在命名卷中。若端口冲突，调整下表中对应配置。改 PostgreSQL 端口时同步修改 `DATABASE_URL`。
 
 ### 环境变量
 
-| 变量                     | 默认值或要求            | 用途                                                       |
-| ------------------------ | ----------------------- | ---------------------------------------------------------- |
-| `POSTGRES_PASSWORD`      | 首次启动前设置          | Compose 初始化开发数据库所用密码。已有卷沿用初始化时的密码 |
-| `POSTGRES_PORT`          | `55432`                 | 主机回环地址上的 PostgreSQL 端口                           |
-| `DATABASE_URL`           | 必填                    | API 就绪检查和迁移使用的服务端连接串                       |
-| `PORT`                   | `3000`                  | Web 端口，修改后同步更新 `APP_ORIGIN`                      |
-| `APP_ORIGIN`             | `http://127.0.0.1:3000` | Hono 允许的单个 Web 来源                                   |
-| `SERVER_PORT`            | `3001`                  | API 端口，修改后同步更新 `NEXT_PUBLIC_API_ORIGIN`          |
-| `NEXT_PUBLIC_API_ORIGIN` | `http://127.0.0.1:3001` | 浏览器访问的公开 API 地址，生产构建时写入 Web 构建产物     |
+| 变量                                       | 默认值或要求                     | 用途                                                       |
+| ------------------------------------------ | -------------------------------- | ---------------------------------------------------------- |
+| `POSTGRES_PASSWORD`                        | 首次启动前设置                   | Compose 初始化开发数据库所用密码。已有卷沿用初始化时的密码 |
+| `POSTGRES_PORT`                            | `55432`                          | 主机回环地址上的 PostgreSQL 端口                           |
+| `DATABASE_URL`                             | 必填                             | API 就绪检查和迁移使用的服务端连接串                       |
+| `PORT`                                     | `3000`                           | Web 端口，修改后同步更新 `APP_ORIGIN`                      |
+| `APP_ORIGIN`                               | `http://127.0.0.1:3000`          | Hono 允许的单个 Web 来源                                   |
+| `SERVER_PORT`                              | `3001`                           | API 端口，修改后同步更新 `NEXT_PUBLIC_API_ORIGIN`          |
+| `BETTER_AUTH_URL`                          | 默认沿用 `APP_ORIGIN`            | 浏览器可访问的认证来源，必须与 `APP_ORIGIN` 一致           |
+| `BETTER_AUTH_SECRET`                       | 必填                             | 服务端认证密钥，至少 32 个字符                             |
+| `INTERNAL_API_ORIGIN`                      | `http://127.0.0.1:<SERVER_PORT>` | Web 转发认证与资料请求时使用的服务端 API 地址              |
+| `AUTH_RATE_WINDOW_SECONDS`                 | `60`                             | 注册和登录限流时长                                         |
+| `AUTH_SIGN_UP_LIMIT`、`AUTH_SIGN_IN_LIMIT` | `10`、`20`                       | 每个 API 进程在窗口内允许的注册和登录请求数                |
+| `NEXT_PUBLIC_API_ORIGIN`                   | `http://127.0.0.1:3001`          | 浏览器访问的公开 API 地址，生产构建时写入 Web 构建产物     |
 
-`.env` 仅在本机保存，服务端凭据不得放到 `NEXT_PUBLIC_*` 变量中。M0 的 PostgreSQL、Web 与 API 均绑定到主机回环地址。
+`.env` 仅在本机保存，服务端凭据不得放到 `NEXT_PUBLIC_*` 变量中。开发环境服务绑定主机回环地址。生产模式要求 HTTPS。注册与登录按端点在单个 API 进程内共享限流额度，客户端提交的转发 IP 头不参与限流。M1 支持修改显示名，邮件验证与找回密码仍待安排。
 
 ### 常用命令
 
-| 命令                   | 功能                                  |
-| ---------------------- | ------------------------------------- |
-| `bun run dev`          | 同时启动 Web 和 API                   |
-| `bun run build`        | 先构建 Hono API，再构建 Next.js Web   |
-| `bun run typecheck`    | 检查所有工作区的 TypeScript           |
-| `bun run lint`         | 执行 Biome lint                       |
-| `bun run format:check` | 检查 Biome 格式                       |
-| `bun run test`         | 测试 API、协议、环境配置及超时行为    |
-| `bun run db:generate`  | 从 Drizzle schema 生成 SQL 迁移和快照 |
-| `bun run db:migrate`   | 将已审查的迁移应用到配置的数据库      |
+| 命令                       | 功能                                       |
+| -------------------------- | ------------------------------------------ |
+| `bun run dev`              | 同时启动 Web 和 API                        |
+| `bun run build`            | 先构建 Hono API，再构建 Next.js Web        |
+| `bun run typecheck`        | 检查所有工作区的 TypeScript                |
+| `bun run lint`             | 执行 Biome lint                            |
+| `bun run format:check`     | 检查 Biome 格式                            |
+| `bun run test`             | 测试 API、协议、环境配置及超时行为         |
+| `bun run test:integration` | 使用独立 PostgreSQL 测试 M1 API 和安全边界 |
+| `bun run test:e2e`         | 使用 Chromium 验证两个用户的浏览器流程     |
+| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照      |
+| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库           |
 
-验收在 macOS arm64、Bun 1.4.5 和 OrbStack Docker Compose 上复跑。结果见 [M0 进度](./ROADMAP.md#4-m0--工程初始化w1)。
+### M1 验收环境
+
+下面的命令使用独立 Compose 项目和数据库。首次启动该测试项目时执行 `createdb`。验收结束后可用 `docker compose -p flockai-m1-test stop postgres` 停止容器。
+
+```bash
+export POSTGRES_PASSWORD=flockai-test-only POSTGRES_PORT=55433
+docker compose -p flockai-m1-test up -d --wait postgres
+docker compose -p flockai-m1-test exec -T postgres createdb -U flockai flockai_test
+export TEST_DATABASE_URL="postgresql://flockai:${POSTGRES_PASSWORD}@127.0.0.1:55433/flockai_test"
+DATABASE_URL="$TEST_DATABASE_URL" bun run db:migrate
+bun run test:integration
+bun --bun playwright install chromium
+bun run test:e2e
+```
+
+集成与 E2E 脚本要求 `TEST_DATABASE_URL` 是回环地址上的 `flockai_test` 数据库。Playwright 临时使用 Web 端口 3300 和 API 端口 3301。运行前停掉同一工作目录中的其他 Next.js 开发进程。
+
+验收结果见 [M1 进度](./ROADMAP.md#5-m1--用户与认证系统w2)。
 
 ## 自托管（M7 目标）
 

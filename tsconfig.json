@@ -10,6 +10,11 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["apps/server/src/**/*.ts", "packages/**/*.ts"],
+  "include": [
+    "apps/server/src/**/*.ts",
+    "packages/**/*.ts",
+    "tests/**/*.ts",
+    "playwright.config.ts"
+  ],
   "exclude": ["**/node_modules", "**/dist"]
 }
