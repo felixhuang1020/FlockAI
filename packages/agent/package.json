@@ -1,0 +1,13 @@
+{
+  "name": "@flockai/agent",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@ai-sdk/anthropic": "4.0.129",
+    "@ai-sdk/openai": "4.0.145",
+    "@flockai/protocol": "workspace:*",
+    "@flockai/tools": "workspace:*",
+    "ai": "7.1.21"
+  }
+}

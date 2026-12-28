@@ -2,7 +2,7 @@
 
 > Open-source AI Native Messenger
 >
-> 规划基线：2026-12-28 | 当前阶段：M3 已完成
+> 规划基线：2026-12-28 | 当前阶段：M4 本地验收通过，远端 CI 待验证
 
 本文负责开发顺序、工作拆分、里程碑和验收标准。工程约束以 [AGENTS.md](./AGENTS.md) 为准，产品介绍及实际使用方式见 [README.md](./README.md)。
 
@@ -19,16 +19,16 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 
 ## 2. 里程碑总览
 
-| ID  | 周期   | 版本目标     | 主要交付物                 | 依赖 | 状态   |
-| --- | ------ | ------------ | -------------------------- | ---- | ------ |
-| M0  | W1     | v0.0.1       | 可运行的 Bun Monorepo      | 无   | 已完成 |
-| M1  | W2     | v0.0.2       | 注册登录、统一身份         | M0   | 已完成 |
-| M2  | W3–4   | v0.1.0-alpha | 两人实时私聊               | M1   | 已完成 |
-| M3  | W5–6   | v0.1.0       | 完整基础 IM                | M2   | 已完成 |
-| M4  | W7–9   | v0.2.0-alpha | 独立 Agent Harness         | M3   | 待启动 |
-| M5  | W10    | v0.2.0       | AI 私聊及运行状态          | M4   | 待启动 |
-| M6  | W11–13 | v0.3.0       | 人机群聊、@Agent、受控工具 | M5   | 待启动 |
-| M7  | W14–16 | v0.4.0       | 可自托管开源 MVP           | M6   | 待启动 |
+| ID  | 周期   | 版本目标     | 主要交付物                 | 依赖 | 状态     |
+| --- | ------ | ------------ | -------------------------- | ---- | -------- |
+| M0  | W1     | v0.0.1       | 可运行的 Bun Monorepo      | 无   | 已完成   |
+| M1  | W2     | v0.0.2       | 注册登录、统一身份         | M0   | 已完成   |
+| M2  | W3–4   | v0.1.0-alpha | 两人实时私聊               | M1   | 已完成   |
+| M3  | W5–6   | v0.1.0       | 完整基础 IM                | M2   | 已完成   |
+| M4  | W7–9   | v0.2.0-alpha | 独立 Agent Harness         | M3   | 本地通过 |
+| M5  | W10    | v0.2.0       | AI 私聊及运行状态          | M4   | 待启动   |
+| M6  | W11–13 | v0.3.0       | 人机群聊、@Agent、受控工具 | M5   | 待启动   |
+| M7  | W14–16 | v0.4.0       | 可自托管开源 MVP           | M6   | 待启动   |
 
 版本号是发布目标，不代表已经发布。M0/M1 可仅保留内部标签；M3/M5/M6 为可独立体验的版本节点。AGENTS.md 的 P0–P4 与本表对应：P0=M0+M1，P1=M2+M3，P2=M4+M5，P3=M6，P4=M7。
 
@@ -174,22 +174,29 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 
 **目标：** 使用 Vercel AI SDK 构建可独立测试的会话原生 Agent runtime。
 
-- [ ] M4-01 agents、agent_tool_permissions、agent_runs、tool_executions schema。
-- [ ] M4-02 packages/agent 实现配置、model resolver、AI SDK 流式调用、上下文裁剪及预算。
-- [ ] M4-03 apps/worker、Redis、BullMQ 与 Bun 兼容性验证，任务提交和 outbox 投递。
-- [ ] M4-04 run 状态机、占位/最终消息写入、事件发布、租约/幂等、失败恢复。
-- [ ] M4-05 packages/tools 定义工具 schema、只读示例、权限检查、超时、审计。
-- [ ] M4-06 取消、最大轮次、token/时长/工具次数限制、有限重试。
-- [ ] M4-07 Mock 模型与工具测试；至少两个 provider 适配，实际模型冒烟测试按授权显式启用。
+- [x] M4-01 agents、agent_tool_permissions、agent_runs、tool_executions schema。
+- [x] M4-02 packages/agent 实现配置、model resolver、AI SDK 流式调用、上下文裁剪及预算。
+- [x] M4-03 apps/worker、Redis、BullMQ 与 Bun 兼容性验证，任务提交和 outbox 投递。
+- [x] M4-04 run 状态机、Harness 内占位、流式快照、最终输出及事件持久化、租约/幂等、失败恢复。
+- [x] M4-05 packages/tools 定义工具 schema、只读示例、权限检查、超时、审计。
+- [x] M4-06 取消、最大轮次、token/时长/工具次数限制、有限重试。
+- [x] M4-07 Mock 模型与工具测试；OpenAI 和 Anthropic 适配经离线实例化验证。真实模型冒烟未执行。
 
 ### 验收门槛
 
-- [ ] 可通过测试入口独立创建、执行和取消 Agent run。
-- [ ] 多轮工具调用、上下文预算、流式输出、终态及用量记录正确。
-- [ ] 重复队列投递/worker 中断不导致不受控副作用；恢复后状态一致。
-- [ ] 不合法的工具输入、跨会话资源访问及提示注入不能绕过服务端授权。
+- [x] 可通过测试入口独立创建、执行和取消 Agent run。
+- [x] 多轮工具调用、上下文预算、流式输出、终态及用量记录正确。
+- [x] 重复队列投递/worker 中断不导致不受控副作用；恢复后状态一致。
+- [x] 不合法的工具输入、跨会话资源访问及提示注入不能绕过服务端授权。
 
-**交付：** Agent 核心、Worker、工具执行、模型可替换接口和离线回归测试。v0.2.0-alpha。
+### 验证记录
+
+- macOS arm64、Bun 1.4.5 上通过冻结安装、类型检查、lint、16 项单元测试及 Server、Worker、Web 构建。项目文件格式检查通过，已存在的未跟踪 `docs/UI-NOTES.md` 仍有格式差异。
+- PostgreSQL 18.7 空库迁移、M3 数据升级及重复迁移通过。升级夹具保留两个有效登录会话、两个 Actor、一个私聊和一条消息，最终有五条迁移记录。Drizzle 复查未生成额外迁移。
+- 使用 Redis 7.4.9、BullMQ 6.9.3 和真实测试 PostgreSQL 通过 26 项集成测试，其中 9 项覆盖 M4。验收包括多轮工具与流式快照、跨会话隔离、取消及超时、租约过期恢复、并发去重、Redis 暂停后的恢复、工具撤权和预算限制。独立 Worker 构建产物通过本地启动和 SIGTERM 退出验证。
+- 本地工作区通过 4 项 Chromium 回归。其中新增的无 JavaScript 表单保护测试属于单独的 UI 变更，另外三项覆盖认证、私聊和群聊。真实模型冒烟按本阶段约定未执行，GitHub Actions 待提交推送后验证。
+
+**交付**包括独立 Agent 核心、Worker、只读工具、两种模型适配和离线回归测试。占位、输出快照、终态和事件保存在 Harness 中。AI 私聊仍在 M5。v0.2.0-alpha 尚未发布。[M4 Harness ADR](./docs/adr/0003-m4-agent-harness.md)
 
 ## 9. M5 — AI 私聊（W10）
 

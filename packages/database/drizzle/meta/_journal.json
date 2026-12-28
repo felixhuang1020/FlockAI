@@ -29,6 +29,13 @@
       "when": 1798437034631,
       "tag": "0003_m3-foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798457476008,
+      "tag": "0004_m4_agent_harness",
+      "breakpoints": true
     }
   ]
 }

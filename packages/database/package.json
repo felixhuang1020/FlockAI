@@ -8,6 +8,7 @@
     "db:migrate": "bun src/migrate.ts"
   },
   "dependencies": {
+    "@flockai/protocol": "workspace:*",
     "@flockai/shared": "workspace:*",
     "drizzle-orm": "0.45.4"
   },

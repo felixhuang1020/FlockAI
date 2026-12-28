@@ -11,7 +11,7 @@
     "dev": "bun run --parallel dev:web dev:server",
     "dev:web": "bun --env-file=.env --filter @flockai/web dev",
     "dev:server": "bun --env-file=.env --filter @flockai/server dev",
-    "build": "bun --filter @flockai/server build && bun --env-file=.env --filter @flockai/web build",
+    "build": "bun --filter @flockai/server build && bun --filter @flockai/worker build && bun --env-file=.env --filter @flockai/web build",
     "typecheck": "tsc --noEmit && tsc --noEmit -p apps/web/tsconfig.json",
     "lint": "biome lint .",
     "format:check": "biome format .",
@@ -19,7 +19,8 @@
     "db:generate": "bun --filter @flockai/database db:generate",
     "db:migrate": "bun --env-file=.env --filter @flockai/database db:migrate",
     "test:integration": "bun --env-file=.env.test test tests/integration",
-    "test:e2e": "bun --env-file=.env.test --bun playwright test"
+    "test:e2e": "bun --env-file=.env.test --bun playwright test",
+    "dev:worker": "bun --env-file=.env --filter @flockai/worker dev"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
@@ -31,6 +32,9 @@
     "@types/node": "24.10.1",
     "typescript": "5.9.3",
     "@flockai/im": "workspace:*",
-    "@hono/bun": "1.0.3"
+    "@hono/bun": "1.0.3",
+    "@flockai/agent": "workspace:*",
+    "@flockai/tools": "workspace:*",
+    "ai": "7.1.21"
   }
 }

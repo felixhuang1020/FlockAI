@@ -12,6 +12,7 @@
   },
   "include": [
     "apps/server/src/**/*.ts",
+    "apps/worker/src/**/*.ts",
     "packages/**/*.ts",
     "tests/**/*.ts",
     "playwright.config.ts"

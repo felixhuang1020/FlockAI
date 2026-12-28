@@ -1,0 +1,16 @@
+{
+  "name": "@flockai/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun src/index.ts",
+    "build": "bun build --target=bun --packages=external --outdir=dist src/index.ts"
+  },
+  "dependencies": {
+    "@flockai/agent": "workspace:*",
+    "@flockai/database": "workspace:*",
+    "@flockai/protocol": "workspace:*",
+    "bullmq": "6.9.3",
+    "ioredis": "6.2.0"
+  }
+}

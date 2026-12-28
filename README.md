@@ -14,7 +14,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 
 产品理念参考现代即时通信与 AI 协作产品，但 FlockAI 是独立设计的项目，不隶属于或复制 WhatsApp、Grok Bot、Teamily AI。
 
-> **M3 提供真人基础 IM。** 支持联系人搜索、好友申请、私聊、群聊、成员管理、已读与未读、引用回复和基础 Markdown。当前未发布版本。
+> **M4 提供独立 Agent Harness。** 真人工作区继续提供 M3 的联系人、私聊、群聊、已读与引用等功能。Agent Harness 通过离线测试入口运行，AI 私聊计划在 M5 接入。当前未发布版本。
 
 ## 产品目标
 
@@ -52,7 +52,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 | 测试                 | bun:test、Playwright                               |
 | 部署                 | Docker Compose                                     |
 
-M0 固定 Bun 1.4.5、Next.js 16.5.3、Hono 5.0.6、Drizzle ORM 0.45.4 和 PostgreSQL 18.7。M1 使用 Better Auth 1.7.32 和 Playwright 1.66.1。应用依赖由 `bun.lock` 锁定。表中其他能力按里程碑引入。
+M0 固定 Bun 1.4.5、Next.js 16.5.3、Hono 5.0.6、Drizzle ORM 0.45.4 和 PostgreSQL 18.7。M1 使用 Better Auth 1.7.32 和 Playwright 1.66.1。M4 使用 Vercel AI SDK 7.1.21、BullMQ 6.9.3、ioredis 6.2.0 和 Redis 7.4.9。应用依赖由 `bun.lock` 锁定。表中其他能力按里程碑引入。
 
 ## 架构（目标）
 
@@ -80,7 +80,10 @@ flowchart TD
 
 ```text
 apps/web            Next.js Web、账户页面和 IM 工作区
-apps/server         Hono API、认证、WebSocket 和 outbox 投递
+apps/server         Hono API、认证、WebSocket 和 IM outbox 投递
+apps/worker         独立 Agent 队列消费和 Harness outbox 投递
+packages/agent      模型适配、流式执行、上下文与预算
+packages/tools      只读工具与输入输出契约
 packages/auth       Better Auth 服务端配置
 packages/database   Drizzle schema、迁移和用户身份查询
 packages/im         好友、会话权限和消息协议映射
@@ -115,7 +118,7 @@ curl -fsS http://127.0.0.1:3001/api/v1/healthz
 curl -fsS http://127.0.0.1:3001/api/v1/readyz
 ```
 
-`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且当前认证、IM 数据表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表，M2 迁移增加会话、成员、消息和 outbox，M3 增加好友关系、群成员权限、读游标和引用。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
+`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且当前认证、IM 数据表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表，M2 迁移增加会话、成员、消息和 outbox，M3 增加好友关系、群成员权限、读游标和引用。M4 增加独立的 Harness 数据表。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
 
 前台按 Ctrl+C 停止 Web 和 API，再运行 `docker compose stop postgres` 停止开发数据库，数据保存在命名卷中。若端口冲突，调整下表中对应配置。改 PostgreSQL 端口时同步修改 `DATABASE_URL`。
 
@@ -144,37 +147,53 @@ curl -fsS http://127.0.0.1:3001/api/v1/readyz
 
 ### 常用命令
 
-| 命令                       | 功能                                             |
-| -------------------------- | ------------------------------------------------ |
-| `bun run dev`              | 同时启动 Web 和 API                              |
-| `bun run build`            | 先构建 Hono API，再构建 Next.js Web              |
-| `bun run typecheck`        | 检查所有工作区的 TypeScript                      |
-| `bun run lint`             | 执行 Biome lint                                  |
-| `bun run format:check`     | 检查 Biome 格式                                  |
-| `bun run test`             | 测试 API、协议、环境配置及超时行为               |
-| `bun run test:integration` | 使用独立 PostgreSQL 测试认证、消息与 WebSocket   |
-| `bun run test:e2e`         | 使用 Chromium 验证认证、私聊恢复、群聊与成员撤权 |
-| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照            |
-| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库                 |
+| 命令                       | 功能                                                  |
+| -------------------------- | ----------------------------------------------------- |
+| `bun run dev`              | 同时启动 Web 和 API                                   |
+| `bun run dev:worker`       | 独立启动 Harness Worker                               |
+| `bun run build`            | 构建 Hono API、Worker 和 Next.js Web                  |
+| `bun run typecheck`        | 检查所有工作区的 TypeScript                           |
+| `bun run lint`             | 执行 Biome lint                                       |
+| `bun run format:check`     | 检查 Biome 格式                                       |
+| `bun run test`             | 测试 API、协议、环境配置及超时行为                    |
+| `bun run test:integration` | 使用独立 PostgreSQL 和 Redis 验证 IM 与 Agent Harness |
+| `bun run test:e2e`         | 使用 Chromium 验证认证、私聊恢复、群聊与成员撤权      |
+| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照                 |
+| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库                      |
 
 ### 本地验收环境
 
-下面的命令使用独立 Compose 项目和数据库。首次启动该测试项目时执行 `createdb`。验收结束后可用 `docker compose -p flockai-local-test stop postgres` 停止容器。
+下面的命令使用独立 Compose 项目和数据库。首次启动该测试项目时执行 `createdb`。验收结束后可用 `docker compose -p flockai-local-test stop postgres redis` 停止容器。
 
 ```bash
-export POSTGRES_PASSWORD=flockai-test-only POSTGRES_PORT=55433
-docker compose -p flockai-local-test up -d --wait postgres
+export POSTGRES_PASSWORD=flockai-test-only POSTGRES_PORT=55433 REDIS_PORT=56381
+docker compose -p flockai-local-test up -d --wait postgres redis
 docker compose -p flockai-local-test exec -T postgres createdb -U flockai flockai_test
 export TEST_DATABASE_URL="postgresql://flockai:${POSTGRES_PASSWORD}@127.0.0.1:55433/flockai_test"
+export TEST_REDIS_URL="redis://127.0.0.1:56381"
 DATABASE_URL="$TEST_DATABASE_URL" bun run db:migrate
 bun run test:integration
 bun --bun playwright install chromium
 bun run test:e2e
 ```
 
-集成与 E2E 脚本要求 `TEST_DATABASE_URL` 是回环地址上的 `flockai_test` 数据库。Playwright 临时使用 Web 端口 3300 和 API 端口 3301。运行前停掉同一工作目录中的其他 Next.js 开发进程。
+集成与 E2E 脚本要求 `TEST_DATABASE_URL` 是回环地址上的 `flockai_test` 数据库。集成测试还需要独立的回环 `TEST_REDIS_URL`，会短暂停止该 Redis 实例处理命令以验证恢复。Playwright 临时使用 Web 端口 3300 和 API 端口 3301。运行前停掉同一工作目录中的其他 Next.js 开发进程。
 
-验收结果见 [M3 进度](./ROADMAP.md#7-m3--完整基础-imw56)。
+验收结果见 [M4 进度](./ROADMAP.md#8-m4--agent-harnessw79)。
+
+### 独立 Agent Harness
+
+默认的 `bun run dev` 启动真人 IM。需要检查独立 Worker 的启动时，先启动 Redis 和 PostgreSQL，再应用迁移。
+
+```bash
+docker compose up -d --wait postgres redis
+bun run db:migrate
+bun run dev:worker
+```
+
+Worker 检查 Harness 数据表及 Redis 连接，就绪时输出 `AGENT_WORKER_READY`。按 Ctrl+C 停止 Worker。`REDIS_URL` 默认 `redis://127.0.0.1:56379`，若修改主机 `REDIS_PORT`，需同步修改连接串。`AGENT_LIMITS` 可通过 JSON 覆盖上下文、输出 token、总 token、步数、工具调用、时长、每日额度与并发默认值。可选的 `OPENAI_API_KEY` 和 `ANTHROPIC_API_KEY` 均只由 Worker 读取。实际模型调用需单独授权。
+
+使用上面的隔离验收环境运行 `bun --env-file=.env.test test tests/integration/agent.integration.test.ts`，即可通过 mock 模型独立创建、执行、取消和重试 run。占位、最新流式快照、最终输出及事件保存在 Harness 中。测试入口只提交由 Agent 所有者本人在可访问会话中发送的触发消息，工具只提供不读取外部资源的 `text_stats`。设计与恢复语义见 [M4 Harness ADR](./docs/adr/0003-m4-agent-harness.md)。
 
 ### 联系人、私聊和群聊
 

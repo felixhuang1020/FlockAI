@@ -1,3 +1,4 @@
+import type { AgentConfiguration, AgentFailure } from "@flockai/protocol"
 import { sql } from "drizzle-orm"
 import {
   bigint,
@@ -6,6 +7,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgSchema,
   primaryKey,
   text,
@@ -287,4 +289,162 @@ export const friendships = flockai.table(
       sql`${table.status} in ('pending','accepted','rejected')`,
     ),
   ],
+)
+
+export const agents = flockai.table(
+  "agents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id),
+    configuration: jsonb("configuration").$type<AgentConfiguration>().notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+  },
+  (table) => [index("agents_owner_idx").on(table.ownerId)],
+)
+
+export const agentToolPermissions = flockai.table(
+  "agent_tool_permissions",
+  {
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.agentId, table.name] })],
+)
+
+export const agentRuns = flockai.table(
+  "agent_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => actors.id),
+    conversationId: uuid("conversation_id").notNull(),
+    triggerMessageId: uuid("trigger_message_id").notNull(),
+    membershipVersion: integer("membership_version").notNull(),
+    configuration: jsonb("configuration").$type<AgentConfiguration>().notNull(),
+    allowedTools: jsonb("allowed_tools").$type<string[]>().notNull(),
+    attempt: integer("attempt").notNull().default(1),
+    previousRunId: uuid("previous_run_id"),
+    state: text("state", {
+      enum: ["queued", "running", "completed", "failed", "cancelled"],
+    })
+      .notNull()
+      .default("queued"),
+    leaseId: uuid("lease_id"),
+    leaseUntil: time("lease_until"),
+    claims: integer("claims").notNull().default(0),
+    output: text("output").notNull().default(""),
+    revision: integer("revision").notNull().default(0),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    error: text("error").$type<AgentFailure>(),
+    createdAt: time("created_at").notNull().defaultNow(),
+    finishedAt: time("finished_at"),
+  },
+  (table) => [
+    unique("agent_runs_attempt_unique").on(
+      table.agentId,
+      table.triggerMessageId,
+      table.attempt,
+    ),
+    uniqueIndex("agent_runs_running_scope")
+      .on(table.agentId, table.conversationId)
+      .where(sql`${table.state} = 'running'`),
+    index("agent_runs_live_idx").on(
+      table.state,
+      table.leaseUntil,
+      table.createdAt,
+    ),
+    foreignKey({
+      columns: [table.conversationId, table.triggerMessageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }),
+    foreignKey({ columns: [table.previousRunId], foreignColumns: [table.id] }),
+    check(
+      "agent_runs_valid_state",
+      sql`${table.state} in ('queued','running','completed','failed','cancelled')`,
+    ),
+    check(
+      "agent_runs_lease_state",
+      sql`(${table.state} = 'running' and ${table.leaseId} is not null and ${table.leaseUntil} is not null) or (${table.state} <> 'running' and ${table.leaseId} is null and ${table.leaseUntil} is null)`,
+    ),
+    check(
+      "agent_runs_terminal_time",
+      sql`(${table.state} in ('completed','failed','cancelled')) = (${table.finishedAt} is not null)`,
+    ),
+  ],
+)
+
+export const agentRunEvents = flockai.table(
+  "agent_run_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id),
+    revision: integer("revision").notNull(),
+    kind: text("kind", {
+      enum: [
+        "queued",
+        "started",
+        "snapshot",
+        "completed",
+        "failed",
+        "cancelled",
+      ],
+    }).notNull(),
+    // Output is stored on the run. The outbox carries only metadata.
+    occurredAt: time("occurred_at").notNull().defaultNow(),
+    deliveredAt: time("delivered_at"),
+  },
+  (table) => [
+    unique("agent_run_events_revision").on(table.runId, table.revision),
+    index("agent_run_events_pending_idx")
+      .on(table.occurredAt, table.id)
+      .where(sql`${table.kind} = 'queued' and ${table.deliveredAt} is null`),
+  ],
+)
+
+export const toolExecutions = flockai.table(
+  "tool_executions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id),
+    claim: integer("claim").notNull(),
+    callId: text("call_id").notNull(),
+    name: text("name").notNull(),
+    state: text("state", {
+      enum: ["running", "completed", "failed", "interrupted"],
+    }).notNull(),
+    createdAt: time("created_at").notNull().defaultNow(),
+    finishedAt: time("finished_at"),
+  },
+  (table) => [
+    unique("tool_executions_call_unique").on(
+      table.runId,
+      table.claim,
+      table.callId,
+    ),
+  ],
+)
+
+export const agentDailyBudget = flockai.table(
+  "agent_daily_budget",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id),
+    day: text("day").notNull(),
+    reservedTokens: integer("reserved_tokens").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.ownerId, table.day] })],
 )
