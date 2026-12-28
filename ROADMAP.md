@@ -2,7 +2,7 @@
 
 > Open-source AI Native Messenger
 >
-> 规划基线：2026-12-28 | 当前阶段：M6 本地验收通过，远端 CI 待验证
+> 规划基线：2026-12-28 | 当前阶段：M6 已完成并通过本地与 CI 验证，下一里程碑 M7
 
 本文负责开发顺序、工作拆分、里程碑和验收标准。工程约束以 [AGENTS.md](./AGENTS.md) 为准，产品介绍及实际使用方式见 [README.md](./README.md)。
 
@@ -19,16 +19,16 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 
 ## 2. 里程碑总览
 
-| ID  | 周期   | 版本目标     | 主要交付物                 | 依赖 | 状态     |
-| --- | ------ | ------------ | -------------------------- | ---- | -------- |
-| M0  | W1     | v0.0.1       | 可运行的 Bun Monorepo      | 无   | 已完成   |
-| M1  | W2     | v0.0.2       | 注册登录、统一身份         | M0   | 已完成   |
-| M2  | W3–4   | v0.1.0-alpha | 两人实时私聊               | M1   | 已完成   |
-| M3  | W5–6   | v0.1.0       | 完整基础 IM                | M2   | 已完成   |
-| M4  | W7–9   | v0.2.0-alpha | 独立 Agent Harness         | M3   | 已完成   |
-| M5  | W10    | v0.2.0       | AI 私聊及运行状态          | M4   | 本地通过 |
-| M6  | W11–13 | v0.3.0       | 人机群聊、@Agent、受控工具 | M5   | 本地通过 |
-| M7  | W14–16 | v0.4.0       | 可自托管开源 MVP           | M6   | 待启动   |
+| ID  | 周期   | 版本目标     | 主要交付物                 | 依赖 | 状态   |
+| --- | ------ | ------------ | -------------------------- | ---- | ------ |
+| M0  | W1     | v0.0.1       | 可运行的 Bun Monorepo      | 无   | 已完成 |
+| M1  | W2     | v0.0.2       | 注册登录、统一身份         | M0   | 已完成 |
+| M2  | W3–4   | v0.1.0-alpha | 两人实时私聊               | M1   | 已完成 |
+| M3  | W5–6   | v0.1.0       | 完整基础 IM                | M2   | 已完成 |
+| M4  | W7–9   | v0.2.0-alpha | 独立 Agent Harness         | M3   | 已完成 |
+| M5  | W10    | v0.2.0       | AI 私聊及运行状态          | M4   | 已完成 |
+| M6  | W11–13 | v0.3.0       | 人机群聊、@Agent、受控工具 | M5   | 已完成 |
+| M7  | W14–16 | v0.4.0       | 可自托管开源 MVP           | M6   | 待启动 |
 
 版本号是发布目标，不代表已经发布。M0/M1 可仅保留内部标签；M3/M5/M6 为可独立体验的版本节点。AGENTS.md 的 P0–P4 与本表对应：P0=M0+M1，P1=M2+M3，P2=M4+M5，P3=M6，P4=M7。
 
@@ -222,7 +222,8 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - PostgreSQL 18.7 空库迁移、M4 升级和重复迁移通过，最终七条迁移记录。升级夹具保留登录会话、历史消息及独立 Harness 输出，为既有 Agent 补齐 actor。
 - PostgreSQL 与 Redis 集成测试通过 28 项。新增的 M5 测试覆盖并发私聊、触发和回复幂等、事务回滚、历史上下文角色及归档期间的终态提交限制。
 - Chromium 通过 5 项本地测试，其中 1 项覆盖双账号 AI 私聊、Agent 配置、流式增量、断线刷新恢复、失败重试、取消、工具摘要、HTTP 与 WS 隔离及归档保留历史。真人认证、私聊及群聊回归通过，其中无 JavaScript 表单保护属于既有本地 UI 变更。
-- 真实模型冒烟按约定未执行。GitHub Actions 待提交和推送后验证。
+- 真实模型冒烟按约定未执行。与 M6 同提交 `cdc7597` 在 GitHub Actions 的 `ubuntu-latest` runner 上通过冻结安装、类型检查、lint、格式检查、25 项单元测试、构建、重复迁移、37 项 PostgreSQL 与 Redis 集成测试及 API 健康检查。Chromium 回归在本地通过。[CI #52303494624](https://github.com/felixhuang1020/FlockAI/actions/runs/52303494624)
+- v0.2.0 尚未发布。
 
 **交付**包括 Agent 管理、所有者专属 AI 私聊、正式消息历史及可恢复的运行状态。人机群聊在 M6。v0.2.0 尚未发布。[M5 AI 私聊 ADR](./docs/adr/0004-m5-agent-private-chat.md)
 
@@ -251,7 +252,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - PostgreSQL 18.7 全新空库连续执行两次迁移均成功且仅有 8 条 Drizzle 记录；既有 M5 测试库与开发库原地升级至 M6（`0007` 纯增量建表与加列）。独立 Worker 构建产物 `apps/worker/dist/index.js` 在迁移后测试库上输出 `AGENT_WORKER_READY` 并以退出码 0 响应 SIGTERM。
 - 37 项 PostgreSQL 与 Redis 集成测试全部通过（480 个断言；新增 9 项 M6 测试）。覆盖：仅所有者可添加自己启用的 Agent 且需告知确认、Agent 角色固定为 member、归档拒绝；结构化 `mentionActorIds` 落库、纯文本 @ 不触发、非成员提及拒绝与冲突幂等；同群同 Agent 串行与不同 Agent 并行、AI 文本不触发循环、并发重复领取去重；触发者与 Agent 入群可见边界交集、晚入群 run 404 隔离；全群成员接收有序 `delta`（含 `baseRevision`）与全量快照兜底、成员移除后停止实时与 HTTP 访问且不阻断剩余成员正常回复；触发者/Agent 所有者取消与重试权限、非最新 attempt 拒绝、取消与完成竞态单一终态、Agent 被移除后 `ACCESS_REVOKED` 且不写迟到消息与部分快照；篡改 `allowed_tools` 下未确认/未注册工具仍被拒绝；Worker 端到端验证副作用工具需显式确认、重试未重新确认时不向模型提供副作用工具、公开摘要与 WS 不含工具参数原文、审计接口仅触发者/所有者可读。M1–M5 既有集成回归全部保持通过。
 - Chromium 6 项 E2E 全部通过（串行 `workers: 1`，避免各测试文件内嵌不同 mock model 的 Worker 共享全局 `pendingJobs` outbox 互相领取任务；隔离测试 API 的注册/登录窗口配额调至 200，认证限流本身仍由 M1 集成测试覆盖）。新增 M6 E2E 在双浏览器上下文（两个真人）与一个群内的两个 Agent 上完成：邀请 Agent 前的告知勾选与禁用门禁、普通成员添加自己的 Agent、@ 选择器提及、未提及 Agent 不触发、双端共享流式卡片与去重最终消息、工具摘要与 WS 无工具参数原文泄露、非触发者无取消/重试按钮且 API 409、失败重试、跨所有者 @ 触发后由触发者取消、真人提及提示且不产生 run、移除 Agent 后提及拒绝及移除真人成员后实时撤权。
-- 真实模型冒烟按约定未执行。M5 与 M6 代码均尚未提交和推送，GitHub Actions 远端 CI 待推送后验证。
+- 真实模型冒烟按约定未执行。提交 `cdc7597` 在 GitHub Actions 的 `ubuntu-latest` runner 上通过冻结安装、类型检查、lint、格式检查、25 项单元测试、构建、重复迁移、37 项 PostgreSQL 与 Redis 集成测试及 API 健康检查（job 用时 44 秒）。工作流仍有 `actions/checkout@v4` 的 Node.js 20 弃用警告（与 M4 相同）。Chromium 6 项 E2E 在本地通过。[CI #52303494624](https://github.com/felixhuang1020/FlockAI/actions/runs/52303494624)
 - **已知范围记录（按第 3 节约定提交维护者决策）**：外部第三方 MCP server 的传输连接（stdio / 远程 HTTP MCP）未在 M6 启用，也未引入 MCP 传输依赖；MCP `server`/`tool` 双层 allowlist、副作用开关与超时/标签收敛策略层已实现并测试，默认 allowlist 为空即全拒。是否引入 MCP 传输依赖并开放外部连接需维护者单独审批。SSRF 守卫已实现并单测，Bun `fetch` 的 DNS 校验与建连间 TOCTOU 窗口已记录在 ADR，因此模型默认不暴露任意 URL 网络工具。
 
 **交付：** 人机群协作本地可体验版本（群 Agent 成员、结构化 @mention、群内共享流式回复、受控工具与审计、取消/重试）、核心人机协作 E2E 与安全回归及 [M6 ADR](./docs/adr/0005-m6-group-collaboration.md)。v0.3.0 尚未发布。
