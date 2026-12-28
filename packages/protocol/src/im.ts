@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { agentPeerSchema, agentRunSummarySchema, toolNameSchema } from "./agent"
 
 export const conversationsPath = "/api/v1/conversations"
 export const imSocketPath = "/api/v1/ws"
@@ -13,12 +14,22 @@ const timestamp = z.iso.datetime()
 const pageSize = z.coerce.number().int().positive().max(100).optional()
 
 export const conversationIdSchema = id
-export const groupInputSchema = z.strictObject({
-  type: z.literal("group"),
-  title: z.string().trim().min(1).max(80),
-  peerActorIds: z.array(id).max(63).default([]),
+export const groupInputSchema = z
+  .strictObject({
+    type: z.literal("group"),
+    title: z.string().trim().min(1).max(80),
+    peerActorIds: z.array(id).max(63).default([]),
+    agentActorIds: z.array(id).max(16).optional(),
+    agentDataNoticeAccepted: z.literal(true).optional(),
+  })
+  .refine(
+    (value) =>
+      !value.agentActorIds?.length || value.agentDataNoticeAccepted === true,
+  )
+export const inviteMemberSchema = z.strictObject({
+  actorId: id,
+  agentDataNoticeAccepted: z.literal(true).optional(),
 })
-export const inviteMemberSchema = z.strictObject({ actorId: id })
 export const roleUpdateSchema = z.strictObject({
   role: z.enum(["admin", "member"]),
 })
@@ -88,6 +99,8 @@ export const sendMessageSchema = z.strictObject({
   text: z.string().trim().min(1).max(4_000),
   format: z.enum(["plain", "markdown"]).optional(),
   replyToMessageId: id.optional(),
+  mentionActorIds: z.array(id).max(16).optional(),
+  confirmedTools: z.array(toolNameSchema).max(16).optional(),
 })
 
 const conversationBase = z.object({
@@ -97,10 +110,14 @@ const conversationBase = z.object({
 })
 
 export const conversationSchema = z.discriminatedUnion("type", [
-  conversationBase.extend({ type: z.literal("direct"), peer: contactSchema }),
+  conversationBase.extend({
+    type: z.literal("direct"),
+    peer: contactSchema.extend({ agent: agentPeerSchema.optional() }),
+  }),
   conversationBase.extend({
     type: z.literal("group"),
     title: z.string().min(1).max(80),
+    agentCount: z.number().int().positive().optional(),
   }),
 ])
 export const conversationDetailSchema = z.object({
@@ -110,6 +127,7 @@ export const conversationDetailSchema = z.object({
       role: z.enum(["owner", "admin", "member"]),
       lastReadSeq: seq,
       visibleAfterSeq: seq,
+      agent: agentPeerSchema.optional(),
     }),
   ),
   membershipVersion: z.number().int().positive(),
@@ -131,6 +149,7 @@ export const messageSchema = z.object({
   createdAt: timestamp,
   format: z.enum(["plain", "markdown"]).optional(),
   reply: replySchema.optional(),
+  mentionActorIds: z.array(id).max(16).optional(),
 })
 
 export const conversationPageSchema = z.object({
@@ -148,7 +167,7 @@ export const socketInputSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ping") }),
   z.strictObject({
     type: z.literal("hello"),
-    capabilities: z.tuple([z.literal("group-im")]),
+    capabilities: z.array(z.enum(["group-im", "agent-dm"])).max(2),
   }),
   z.strictObject({
     type: z.literal("subscribe"),
@@ -166,6 +185,21 @@ const envelope = z.object({
 })
 
 export const imEventSchema = z.discriminatedUnion("type", [
+  envelope.extend({
+    type: z.literal("agent.run.delta"),
+    payload: agentRunSummarySchema.omit({ output: true }).extend({
+      baseRevision: z.number().int().nonnegative(),
+      delta: z.string(),
+    }),
+  }),
+  envelope.extend({
+    type: z.literal("agent.run.refresh"),
+    payload: z.object({ id }),
+  }),
+  envelope.extend({
+    type: z.literal("agent.run.updated"),
+    payload: agentRunSummarySchema,
+  }),
   envelope.extend({
     type: z.literal("message.created"),
     payload: messageSchema,

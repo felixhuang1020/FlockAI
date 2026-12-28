@@ -1,0 +1,1 @@
+CREATE INDEX "agent_runs_chat_idx" ON "flockai"."agent_runs" USING btree ("conversation_id","actor_id","created_at") WHERE "flockai"."agent_runs"."reply_actor_id" is not null;

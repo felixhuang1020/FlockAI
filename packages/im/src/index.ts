@@ -1,5 +1,6 @@
 import {
   changeGroupMember,
+  chatRunTriggerVisible,
   createGroup,
   type Database,
   insertDirect,
@@ -12,6 +13,7 @@ import {
   lockConversation,
   type MessageRow,
   markEventDelivered,
+  mentionIdsByMessage,
   readConversationRow,
   readMessage,
   readOutboxBatch,
@@ -27,6 +29,7 @@ import type {
   ImEvent,
   Message,
 } from "@flockai/protocol"
+import type { ToolRegistry } from "@flockai/tools"
 
 function conversationDto(
   row: Awaited<ReturnType<typeof listConversationRows>>[number],
@@ -37,12 +40,29 @@ function conversationDto(
     unreadCount: row.unreadCount,
   }
   if (row.type === "group" && row.title)
-    return { ...common, type: "group", title: row.title }
+    return {
+      ...common,
+      type: "group",
+      title: row.title,
+      ...(row.agentCount > 0 ? { agentCount: row.agentCount } : {}),
+    }
   if (row.type === "direct" && row.peerActorId && row.peerName) {
     return {
       ...common,
       type: "direct",
-      peer: { actorId: row.peerActorId, name: row.peerName },
+      peer: {
+        actorId: row.peerActorId,
+        name: row.peerName,
+        ...(row.agentId && row.agentAvatar && row.agentEnabled !== null
+          ? {
+              agent: {
+                id: row.agentId,
+                avatar: row.agentAvatar,
+                enabled: row.agentEnabled,
+              },
+            }
+          : {}),
+      },
     }
   }
   throw new Error("Incomplete conversation")
@@ -51,6 +71,7 @@ function conversationDto(
 function messageDto(
   row: MessageRow,
   quote?: { id: string; text: string } | null,
+  mentionIds?: string[],
 ): Message {
   const reply = !row.replyToMessageId
     ? undefined
@@ -72,10 +93,14 @@ function messageDto(
     createdAt: row.createdAt.toISOString(),
     format: row.format === "markdown" ? row.format : undefined,
     reply,
+    ...(mentionIds?.length ? { mentionActorIds: mentionIds } : {}),
   }
 }
 
-export function createIm(db: Database) {
+export function createIm(
+  db: Database,
+  options: { toolRegistry?: ToolRegistry } = {},
+) {
   async function detail(id: string, actorId: string) {
     return db.transaction(async (tx) => {
       const access = await lockConversation(tx, id, actorId, "share")
@@ -85,11 +110,22 @@ export function createIm(db: Database) {
       const members = await listActiveMembers(tx, id)
       return {
         conversation: conversationDto(row),
-        members: members.map((member) => ({
-          ...member,
-          lastReadSeq: member.lastReadSeq.toString(),
-          visibleAfterSeq: member.visibleAfterSeq.toString(),
-        })),
+        members: members.map(
+          ({ agentId, agentAvatar, agentEnabled, ...member }) => ({
+            ...member,
+            lastReadSeq: member.lastReadSeq.toString(),
+            visibleAfterSeq: member.visibleAfterSeq.toString(),
+            ...(agentId && agentAvatar && agentEnabled !== null
+              ? {
+                  agent: {
+                    id: agentId,
+                    avatar: agentAvatar,
+                    enabled: agentEnabled,
+                  },
+                }
+              : {}),
+          }),
+        ),
         membershipVersion: access.membership.membershipVersion,
         visibleAfterSeq: access.membership.visibleAfterSeq.toString(),
       }
@@ -122,8 +158,21 @@ export function createIm(db: Database) {
       return row ? conversationDto(row) : null
     },
 
-    async startGroup(actorId: string, title: string, ids: string[]) {
-      const row = await createGroup(db, actorId, title, ids)
+    async startGroup(
+      actorId: string,
+      title: string,
+      ids: string[],
+      agentIds: string[] = [],
+      noticeAccepted = false,
+    ) {
+      const row = await createGroup(
+        db,
+        actorId,
+        title,
+        ids,
+        agentIds,
+        noticeAccepted,
+      )
       return (
         row && {
           id: row.id,
@@ -131,6 +180,9 @@ export function createIm(db: Database) {
           title,
           unreadCount: 0,
           lastActivityAt: row.lastActivityAt.toISOString(),
+          ...(new Set(agentIds).size > 0
+            ? { agentCount: new Set(agentIds).size }
+            : {}),
         }
       )
     },
@@ -139,7 +191,8 @@ export function createIm(db: Database) {
       actorId: string,
       target: string,
       action: "invite" | "remove" | "admin" | "member",
-    ) => changeGroupMember(db, id, actorId, target, action),
+      options?: { noticeAccepted?: boolean },
+    ) => changeGroupMember(db, id, actorId, target, action, options),
     markRead: (id: string, actorId: string, seq: string) =>
       updateReadCursor(db, id, actorId, BigInt(seq)),
     detail,
@@ -197,8 +250,14 @@ export function createIm(db: Database) {
         )
         const page = rows.slice(0, limit)
         if (query.afterSeq === undefined) page.reverse()
+        const mentions = await mentionIdsByMessage(
+          tx,
+          page.map(({ message }) => message.id),
+        )
         return {
-          items: page.map(({ message, reply }) => messageDto(message, reply)),
+          items: page.map(({ message, reply }) =>
+            messageDto(message, reply, mentions.get(message.id)),
+          ),
           hasMore: rows.length > limit,
           ...(access.conversation.type === "group" && {
             visibleAfterSeq: membership.visibleAfterSeq.toString(),
@@ -216,15 +275,27 @@ export function createIm(db: Database) {
         text: string
         format?: "plain" | "markdown"
         replyToMessageId?: string
+        mentionActorIds?: string[]
+        confirmedTools?: string[]
       },
     ) {
-      const result = await insertMessage(db, id, actorId, input)
-      return result.status === "ok"
-        ? ({
-            status: "ok",
-            message: messageDto(result.row, result.reply),
-          } as const)
-        : result
+      const result = await insertMessage(
+        db,
+        id,
+        actorId,
+        input,
+        options.toolRegistry,
+      )
+      if (result.status !== "ok") return result
+      const mentions = await mentionIdsByMessage(db, [result.row.id])
+      return {
+        status: "ok" as const,
+        message: messageDto(
+          result.row,
+          result.reply,
+          mentions.get(result.row.id),
+        ),
+      }
     },
 
     async subscribe(
@@ -257,11 +328,16 @@ export function createIm(db: Database) {
           }
           return
         }
+        const boundary = access.membership.visibleAfterSeq
+        if (event.type === "agent.run.updated") {
+          if (await chatRunTriggerVisible(tx, event.payload.id, id, boundary))
+            emit(event)
+          return
+        }
         if (event.type !== "message.created") {
           emit(event)
           return
         }
-        const boundary = access.membership.visibleAfterSeq
         if (BigInt(event.payload.seq) <= boundary) return
         if (!event.payload.reply) {
           emit(event)
@@ -272,7 +348,10 @@ export function createIm(db: Database) {
         const quote = row.replyToMessageId
           ? await visibleReply(tx, id, row.replyToMessageId, boundary)
           : null
-        emit({ ...event, payload: messageDto(row, quote) })
+        emit({
+          ...event,
+          payload: messageDto(row, quote, event.payload.mentionActorIds),
+        })
       })
     },
 
@@ -280,6 +359,10 @@ export function createIm(db: Database) {
       publish: (event: ImEvent, memberIds: string[]) => Promise<void>,
     ) {
       const rows = await readOutboxBatch(db, 100)
+      const mentions = await mentionIdsByMessage(
+        db,
+        rows.flatMap(({ message }) => (message ? [message.id] : [])),
+      )
       for (const { event, message, memberIds } of rows) {
         const envelope = {
           version: 1 as const,
@@ -293,7 +376,7 @@ export function createIm(db: Database) {
           frame = {
             ...envelope,
             type: "message.created",
-            payload: messageDto(message),
+            payload: messageDto(message, undefined, mentions.get(message.id)),
           }
         } else if (event.type === "member.updated") {
           if (!event.targetActorId) throw new Error("Outbox member is missing")

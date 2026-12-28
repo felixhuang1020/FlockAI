@@ -87,15 +87,22 @@ export const actors = flockai.table(
   "actors",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    type: text("type", { enum: ["human"] })
+    type: text("type", { enum: ["human", "agent"] })
       .notNull()
       .default("human"),
     userId: text("user_id")
-      .notNull()
       .unique()
       .references(() => users.id, { onDelete: "cascade" }),
+    agentId: uuid("agent_id")
+      .unique()
+      .references(() => agents.id),
   },
-  (table) => [check("actors_human_type", sql`${table.type} = 'human'`)],
+  (table) => [
+    check(
+      "actors_identity_kind",
+      sql`(${table.type} = 'human' and ${table.userId} is not null and ${table.agentId} is null) or (${table.type} = 'agent' and ${table.userId} is null and ${table.agentId} is not null)`,
+    ),
+  ],
 )
 
 export const authSchema = {
@@ -224,6 +231,29 @@ export const messages = flockai.table(
   ],
 )
 
+export const messageMentions = flockai.table(
+  "message_mentions",
+  {
+    conversationId: uuid("conversation_id").notNull(),
+    messageId: uuid("message_id").notNull(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => actors.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.messageId, table.actorId] }),
+    index("message_mentions_conversation_idx").on(
+      table.conversationId,
+      table.messageId,
+    ),
+    foreignKey({
+      name: "message_mentions_message_fk",
+      columns: [table.conversationId, table.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }),
+  ],
+)
+
 export const outboxEvents = flockai.table(
   "outbox_events",
   {
@@ -300,9 +330,17 @@ export const agents = flockai.table(
       .references(() => users.id),
     configuration: jsonb("configuration").$type<AgentConfiguration>().notNull(),
     enabled: boolean("enabled").notNull().default(true),
+    avatar: text("avatar", { enum: ["orbit", "spark", "leaf"] })
+      .notNull()
+      .default("orbit"),
   },
   (table) => [index("agents_owner_idx").on(table.ownerId)],
 )
+
+// Bun SQL with the current Drizzle encoder can persist a JSON object as a JSON string.
+export const agentDisplayName = sql<string | null>`(case
+  when jsonb_typeof(${agents.configuration}) = 'string' then (${agents.configuration} #>> '{}')::jsonb
+  else ${agents.configuration} end)->>'name'`
 
 export const agentToolPermissions = flockai.table(
   "agent_tool_permissions",
@@ -328,6 +366,13 @@ export const agentRuns = flockai.table(
     conversationId: uuid("conversation_id").notNull(),
     triggerMessageId: uuid("trigger_message_id").notNull(),
     membershipVersion: integer("membership_version").notNull(),
+    agentMembershipVersion: integer("agent_membership_version"),
+    confirmedTools: jsonb("confirmed_tools")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    replyActorId: uuid("reply_actor_id").references(() => actors.id),
+    resultMessageId: uuid("result_message_id").unique(),
     configuration: jsonb("configuration").$type<AgentConfiguration>().notNull(),
     allowedTools: jsonb("allowed_tools").$type<string[]>().notNull(),
     attempt: integer("attempt").notNull().default(1),
@@ -357,6 +402,9 @@ export const agentRuns = flockai.table(
     uniqueIndex("agent_runs_running_scope")
       .on(table.agentId, table.conversationId)
       .where(sql`${table.state} = 'running'`),
+    index("agent_runs_chat_idx")
+      .on(table.conversationId, table.actorId, table.createdAt)
+      .where(sql`${table.replyActorId} is not null`),
     index("agent_runs_live_idx").on(
       table.state,
       table.leaseUntil,
@@ -366,6 +414,14 @@ export const agentRuns = flockai.table(
       columns: [table.conversationId, table.triggerMessageId],
       foreignColumns: [messages.conversationId, messages.id],
     }),
+    foreignKey({
+      columns: [table.conversationId, table.resultMessageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }),
+    check(
+      "agent_runs_result_state",
+      sql`(${table.resultMessageId} is not null) = (${table.replyActorId} is not null and ${table.state} = 'completed')`,
+    ),
     foreignKey({ columns: [table.previousRunId], foreignColumns: [table.id] }),
     check(
       "agent_runs_valid_state",
@@ -403,8 +459,12 @@ export const agentRunEvents = flockai.table(
     // Output is stored on the run. The outbox carries only metadata.
     occurredAt: time("occurred_at").notNull().defaultNow(),
     deliveredAt: time("delivered_at"),
+    publishedAt: time("published_at"),
   },
   (table) => [
+    index("agent_run_events_web_pending_idx")
+      .on(table.occurredAt, table.id)
+      .where(sql`${table.publishedAt} is null`),
     unique("agent_run_events_revision").on(table.runId, table.revision),
     index("agent_run_events_pending_idx")
       .on(table.occurredAt, table.id)

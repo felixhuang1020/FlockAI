@@ -1,8 +1,10 @@
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm"
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm"
 import { acceptedFriends } from "./friends"
 import type { Database } from "./index"
 import {
   actors,
+  agentDisplayName,
+  agents,
   conversations,
   conversationMembers as members,
   messages,
@@ -49,18 +51,22 @@ export async function lockConversation(
   return membership ? { conversation, membership } : null
 }
 
-export function listActiveMembers(db: Reader, id: string) {
+export async function listActiveMembers(db: Reader, id: string) {
   return db
     .select({
       actorId: members.actorId,
-      name: users.name,
+      name: sql<string>`coalesce(${users.name}, ${agentDisplayName})`,
       role: members.role,
       lastReadSeq: members.lastReadSeq,
       visibleAfterSeq: members.visibleAfterSeq,
+      agentId: agents.id,
+      agentAvatar: agents.avatar,
+      agentEnabled: agents.enabled,
     })
     .from(members)
     .innerJoin(actors, eq(actors.id, members.actorId))
-    .innerJoin(users, eq(users.id, actors.userId))
+    .leftJoin(users, eq(users.id, actors.userId))
+    .leftJoin(agents, eq(agents.id, actors.agentId))
     .where(and(eq(members.conversationId, id), isNull(members.removedAt)))
     .orderBy(asc(members.joinedAt), asc(members.actorId))
 }
@@ -70,20 +76,53 @@ export async function createGroup(
   actorId: string,
   title: string,
   peerIds: string[],
+  agentIds: string[] = [],
+  noticeAccepted = false,
 ) {
   return db.transaction(async (tx) => {
-    if (!(await acceptedFriends(tx, actorId, peerIds))) return null
+    const peers = [...new Set(peerIds)]
+    const agentsList = [...new Set(agentIds)]
+    if (
+      (agentsList.length > 0 && !noticeAccepted) ||
+      peers.some((id) => agentsList.includes(id)) ||
+      peers.length + agentsList.length > 63
+    )
+      return null
+    const [creator] = await tx
+      .select({ userId: actors.userId })
+      .from(actors)
+      .where(and(eq(actors.id, actorId), eq(actors.type, "human")))
+    if (!creator?.userId) return null
+    if (!(await acceptedFriends(tx, actorId, peers))) return null
+    if (agentsList.length) {
+      const owned = await tx
+        .select({ id: agents.id })
+        .from(agents)
+        .innerJoin(actors, eq(actors.agentId, agents.id))
+        .where(
+          and(
+            inArray(actors.id, agentsList),
+            eq(actors.type, "agent"),
+            eq(agents.ownerId, creator.userId),
+            eq(agents.enabled, true),
+          ),
+        )
+      if (owned.length !== agentsList.length) return null
+    }
     const [group] = await tx
       .insert(conversations)
       .values({ type: "group", title })
       .returning()
     if (!group) throw new Error("Group insert returned no row")
-    await tx
-      .insert(members)
-      .values([
-        { conversationId: group.id, actorId, role: "owner" },
-        ...peerIds.map((id) => ({ conversationId: group.id, actorId: id })),
-      ])
+    await tx.insert(members).values([
+      { conversationId: group.id, actorId, role: "owner" },
+      ...peers.map((id) => ({ conversationId: group.id, actorId: id })),
+      ...agentsList.map((id) => ({
+        conversationId: group.id,
+        actorId: id,
+        role: "member" as const,
+      })),
+    ])
     await tx
       .insert(outboxEvents)
       .values({ conversationId: group.id, type: "conversation.created" })
@@ -92,6 +131,8 @@ export async function createGroup(
 }
 
 type Action = "invite" | "remove" | "admin" | "member"
+export type MemberChangeResult =
+  "ok" | "missing" | "full" | "forbidden" | "notice-required" | "agent-archived"
 
 export async function changeGroupMember(
   db: Database,
@@ -99,12 +140,32 @@ export async function changeGroupMember(
   actorId: string,
   targetId: string,
   action: Action,
-) {
+  options: { noticeAccepted?: boolean } = {},
+): Promise<MemberChangeResult> {
   return db.transaction(async (tx) => {
     const access = await lockConversation(tx, id, actorId, "update")
     if (access?.conversation.type !== "group") return "missing"
     const { conversation, membership } = access
-    if (membership.role === "member" || actorId === targetId) return "forbidden"
+    const [actorRow] = await tx
+      .select({ userId: actors.userId })
+      .from(actors)
+      .where(eq(actors.id, actorId))
+    const [targetActor] = await tx
+      .select({
+        type: actors.type,
+        ownerId: agents.ownerId,
+        enabled: agents.enabled,
+      })
+      .from(actors)
+      .leftJoin(agents, eq(agents.id, actors.agentId))
+      .where(eq(actors.id, targetId))
+    if (!targetActor) return action === "invite" ? "forbidden" : "missing"
+    const isAgent = targetActor.type === "agent"
+    const ownAgent = isAgent && targetActor.ownerId === actorRow?.userId
+    if (action !== "invite" && action !== "remove" && isAgent)
+      return "forbidden"
+    if (actorId === targetId) return "forbidden"
+
     const [target] = await tx
       .select()
       .from(members)
@@ -116,8 +177,16 @@ export async function changeGroupMember(
     }
 
     if (action === "invite") {
+      if (isAgent) {
+        if (!ownAgent) return "forbidden"
+        if (!targetActor.enabled) return "agent-archived"
+        if (!options.noticeAccepted) return "notice-required"
+      } else {
+        if (membership.role === "member") return "forbidden"
+        if (!(await acceptedFriends(tx, actorId, [targetId])))
+          return "forbidden"
+      }
       if (target && !target.removedAt) return "ok"
-      if (!(await acceptedFriends(tx, actorId, [targetId]))) return "forbidden"
       const [total] = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(members)
@@ -148,10 +217,12 @@ export async function changeGroupMember(
     } else {
       if (!target || target.removedAt)
         return action === "remove" && target ? "ok" : "missing"
-      if (
-        target.role === "owner" ||
-        (membership.role !== "owner" &&
-          (action !== "remove" || target.role !== "member"))
+      if (target.role === "owner") return "forbidden"
+      if (isAgent) {
+        if (membership.role === "member" && !ownAgent) return "forbidden"
+      } else if (
+        membership.role !== "owner" &&
+        (action !== "remove" || target.role !== "member")
       ) {
         return "forbidden"
       }

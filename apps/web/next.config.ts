@@ -22,6 +22,14 @@ const nextConfig: NextConfig = {
         source: "/api/v1/conversations/:id/:path+",
         destination: `${origin}/api/v1/conversations/:id/:path+`,
       },
+      {
+        source: "/api/v1/agents/:path*",
+        destination: `${origin}/api/v1/agents/:path*`,
+      },
+      {
+        source: "/api/v1/agent-runs/:path+",
+        destination: `${origin}/api/v1/agent-runs/:path+`,
+      },
       { source: "/api/v1/users", destination: `${origin}/api/v1/users` },
       {
         source: "/api/v1/friendships",

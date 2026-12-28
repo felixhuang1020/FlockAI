@@ -5,7 +5,8 @@ export { compareSeq, type History, mergeHistory } from "@flockai/sdk"
 import { type QueryClient, queryOptions } from "@tanstack/react-query"
 
 export const listKey = ["im", "conversations"] as const
-export const detailKey = (id: string) => ["im", "detail", id] as const
+export const detailPrefix = ["im", "detail"] as const
+export const detailKey = (id: string) => [...detailPrefix, id] as const
 export const historyKey = (id: string) => ["im", "history", id] as const
 
 export function historyOptions(id: string) {

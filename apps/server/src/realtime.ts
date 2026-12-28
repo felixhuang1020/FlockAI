@@ -25,6 +25,8 @@ type Connection = SocketIdentity & {
   conversationId?: string
   revision: number
   groupIm: boolean
+  agentDm: boolean
+  runSnapshots: Map<string, { revision: number; output: string }>
   frames: number
   windowEnd: number
 }
@@ -124,6 +126,8 @@ export function createRealtime({
           ws,
           revision: 0,
           groupIm: false,
+          agentDm: false,
+          runSnapshots: new Map(),
           frames: 0,
           windowEnd: Date.now() + 10_000,
         }
@@ -160,7 +164,8 @@ export function createRealtime({
         }
         const frame = parsed.data
         if (frame.type === "hello") {
-          active.groupIm = true
+          active.groupIm = frame.capabilities.includes("group-im")
+          active.agentDm = frame.capabilities.includes("agent-dm")
           return
         }
         if (frame.type === "ping") {
@@ -170,6 +175,7 @@ export function createRealtime({
 
         const revision = ++active.revision
         active.conversationId = undefined
+        active.runSnapshots.clear()
         if (frame.type === "unsubscribe") return
         if (!(await validate(active))) return
         const allowed = await im.subscribe(
@@ -215,8 +221,65 @@ export function createRealtime({
       ])
       await Promise.all(
         recipients.map(async (connection) => {
+          if (
+            event.type === "agent.run.updated" &&
+            (!connection.agentDm ||
+              connection.conversationId !== event.conversationId)
+          )
+            return
           if (!(await validate(connection))) return
           await im.deliver(event, connection.actorId, (authorized) => {
+            if (authorized.type === "agent.run.updated") {
+              if (connection.conversationId !== authorized.conversationId)
+                return
+              const { payload } = authorized
+              const previous = connection.runSnapshots.get(payload.id)
+              if (previous && payload.revision <= previous.revision) return
+              const { output, ...metadata } = payload
+              let frame: ImEvent = authorized
+              if (
+                payload.state === "running" &&
+                previous &&
+                output.startsWith(previous.output)
+              ) {
+                frame = {
+                  ...authorized,
+                  type: "agent.run.delta",
+                  payload: {
+                    ...metadata,
+                    baseRevision: previous.revision,
+                    delta: output.slice(previous.output.length),
+                  },
+                }
+              }
+              if (
+                output.length > 32_000 &&
+                (frame.type !== "agent.run.delta" ||
+                  frame.payload.delta.length > 8_000)
+              ) {
+                frame = {
+                  ...authorized,
+                  type: "agent.run.refresh",
+                  payload: { id: payload.id },
+                }
+                connection.runSnapshots.delete(payload.id)
+              } else if (
+                payload.state === "running" ||
+                payload.state === "queued"
+              ) {
+                connection.runSnapshots.set(payload.id, {
+                  revision: payload.revision,
+                  output,
+                })
+                const oldest = connection.runSnapshots.keys().next().value
+                if (connection.runSnapshots.size > 16 && oldest)
+                  connection.runSnapshots.delete(oldest)
+              } else {
+                connection.runSnapshots.delete(payload.id)
+              }
+              emit(connection, { type: "event", event: frame })
+              return
+            }
             if (
               authorized.type === "member.revoked" &&
               connection.conversationId === authorized.conversationId

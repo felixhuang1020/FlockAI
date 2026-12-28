@@ -21,6 +21,7 @@ import type { Context, Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { createMiddleware } from "hono/factory"
 import { z } from "zod"
+import { mountAgentRoutes } from "./agent-routes"
 import type { ImConfig } from "./config"
 import {
   authenticated,
@@ -122,16 +123,32 @@ export function mountImRoutes(
         .safeParse(await readJson(c))
       const actorId = c.get("identity").actor.id
       if (!input.success) return invalid(c)
-      if ("peerActorIds" in input.data) {
+      if ("type" in input.data) {
         const peers = [...new Set(input.data.peerActorIds)]
-        if (peers.includes(actorId)) return invalid(c)
-        const group = await im.startGroup(actorId, input.data.title, peers)
+        const agentIds = [...new Set(input.data.agentActorIds ?? [])]
+        if (
+          peers.includes(actorId) ||
+          peers.length + agentIds.length > 63 ||
+          peers.some((id) => agentIds.includes(id))
+        )
+          return invalid(c)
+        const group = await im.startGroup(
+          actorId,
+          input.data.title,
+          peers,
+          agentIds,
+          input.data.agentDataNoticeAccepted === true,
+        )
         return group
           ? c.json(group, 201)
           : failure(
               c,
-              "INVITE_REQUIRES_FRIEND",
-              "Invitations require accepted friends",
+              agentIds.length
+                ? "AGENT_INVITE_FORBIDDEN"
+                : "INVITE_REQUIRES_FRIEND",
+              agentIds.length
+                ? "Only your own enabled Agents can be added to a group"
+                : "Invitations require accepted friends",
               403,
             )
       }
@@ -145,9 +162,19 @@ export function mountImRoutes(
 
   const actor = (c: Context<IdentityEnv>) => c.get("identity").actor.id
   const write = [origin, maxBody, identity, limitWrites] as const
+  mountAgentRoutes(app, db, im, identity, write)
   const memberResult = (c: Context<IdentityEnv>, status: string) => {
     if (status === "missing") return missing(c)
     if (status === "full") return failure(c, "GROUP_FULL", "Group is full", 409)
+    if (status === "notice-required")
+      return failure(
+        c,
+        "AGENT_DATA_NOTICE_REQUIRED",
+        "Acknowledge AI data processing scope before adding an Agent",
+        400,
+      )
+    if (status === "agent-archived")
+      return failure(c, "AGENT_ARCHIVED", "Agent is archived", 409)
     if (status === "forbidden")
       return failure(c, "NOT_ALLOWED", "Member change is not allowed", 403)
     return c.json({ ok: true })
@@ -210,7 +237,9 @@ export function mountImRoutes(
     if (!id.success || !input.success) return invalid(c)
     return memberResult(
       c,
-      await im.changeMember(id.data, actor(c), input.data.actorId, "invite"),
+      await im.changeMember(id.data, actor(c), input.data.actorId, "invite", {
+        noticeAccepted: input.data.agentDataNoticeAccepted === true,
+      }),
     )
   })
   app.delete(`${detailPath}/members/:actorId`, ...write, async (c) => {
@@ -277,6 +306,15 @@ export function mountImRoutes(
         c,
         "REPLY_NOT_VISIBLE",
         "Referenced message is not visible",
+        400,
+      )
+    if (result.status === "agent-archived")
+      return failure(c, "AGENT_ARCHIVED", "Agent is archived", 409)
+    if (result.status === "invalid-mention")
+      return failure(
+        c,
+        "MENTION_NOT_VISIBLE",
+        "Mentioned actor is not an active conversation member",
         400,
       )
     if (result.status === "conflict")

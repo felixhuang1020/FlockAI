@@ -10,6 +10,7 @@
     "@flockai/agent": "workspace:*",
     "@flockai/database": "workspace:*",
     "@flockai/protocol": "workspace:*",
+    "@flockai/tools": "workspace:*",
     "bullmq": "6.9.3",
     "ioredis": "6.2.0"
   }

@@ -36,6 +36,27 @@
       "when": 1798457476008,
       "tag": "0004_m4_agent_harness",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798458528089,
+      "tag": "0005_m5_agent_private_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798459129154,
+      "tag": "0006_m5_agent_chat_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798461333729,
+      "tag": "0007_m6_agent_group_chat",
+      "breakpoints": true
     }
   ]
 }

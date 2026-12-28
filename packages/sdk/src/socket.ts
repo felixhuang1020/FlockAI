@@ -78,7 +78,7 @@ export function connectIm(
         socket.send(
           JSON.stringify({
             type: "hello",
-            capabilities: ["group-im"],
+            capabilities: ["group-im", "agent-dm"],
           } satisfies SocketInput),
         )
         backoff = 0

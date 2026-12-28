@@ -54,7 +54,7 @@ export function ProfileForm({ name }: { name: string }) {
         <p
           role={result.ok ? "status" : "alert"}
           className={
-            result.ok ? "text-sm text-primary" : "text-sm text-destructive"
+            result.ok ? "text-sm text-brand-text" : "text-sm text-destructive"
           }
         >
           {result.message}

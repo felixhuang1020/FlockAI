@@ -5,6 +5,7 @@
   "exports": "./src/index.ts",
   "dependencies": {
     "@flockai/database": "workspace:*",
-    "@flockai/protocol": "workspace:*"
+    "@flockai/protocol": "workspace:*",
+    "@flockai/tools": "workspace:*"
   }
 }

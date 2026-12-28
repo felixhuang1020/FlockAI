@@ -48,6 +48,14 @@ test("two users share a private conversation and recover messages after a discon
 
     await register(page, "M2 Alice")
     await expect(page.getByText("实时连接正常")).toBeVisible()
+    const newConversation = page.getByRole("button", { name: "新建会话" })
+    await newConversation.click()
+    const dialog = page.getByRole("dialog", { name: "新建会话" })
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(newConversation).toBeFocused()
+    await newConversation.click()
+    await page.getByText("通过 Actor ID 发起私聊", { exact: true }).click()
     await page.getByLabel("对方的 Actor ID").fill(actorId)
     const creation = page.waitForResponse(
       (response) =>
@@ -57,7 +65,14 @@ test("two users share a private conversation and recover messages after a discon
     )
     await page.getByRole("button", { name: "发起私聊" }).click()
     expect((await creation).status()).toBe(200)
+    await expect(dialog).toHaveCount(0)
     await expect(bob.getByRole("button", { name: "M2 Alice" })).toBeVisible()
+    await bob.getByRole("button", { name: "群聊", exact: true }).click()
+    await expect(bob.getByRole("button", { name: "M2 Alice" })).toHaveCount(0)
+    await bob.getByRole("button", { name: "私聊", exact: true }).click()
+    await bob.getByLabel("筛选已加载会话").fill("不存在的会话")
+    await expect(bob.getByText("当前没有符合条件的会话。")).toBeVisible()
+    await bob.getByLabel("筛选已加载会话").fill("m2 alice")
     await bob.getByRole("button", { name: "M2 Alice" }).click()
 
     await send(page, "Alice 已上线")

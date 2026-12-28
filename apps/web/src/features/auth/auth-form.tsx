@@ -1,7 +1,7 @@
 "use client"
 
 import { authPath } from "@flockai/protocol"
-import { type FormEvent, useState } from "react"
+import { type FormEvent, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { AccountField } from "./account-field"
 import { writeAccount } from "./client"
@@ -9,6 +9,8 @@ import { writeAccount } from "./client"
 export function AuthForm({ register }: { register: boolean }) {
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
+  const [ready, setReady] = useState(false)
+  useEffect(() => setReady(true), [])
   const submitLabel = register ? "创建账户" : "登录"
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -40,7 +42,12 @@ export function AuthForm({ register }: { register: boolean }) {
   }
 
   return (
-    <form className="flex flex-col gap-5" onSubmit={submit} aria-busy={pending}>
+    <form
+      method="post"
+      className="flex flex-col gap-5"
+      onSubmit={submit}
+      aria-busy={pending}
+    >
       {register && (
         <AccountField
           id="display-name"
@@ -81,7 +88,7 @@ export function AuthForm({ register }: { register: boolean }) {
           {error}
         </p>
       )}
-      <Button type="submit" size="lg" disabled={pending}>
+      <Button type="submit" size="lg" disabled={!ready || pending}>
         {pending ? "正在提交…" : submitLabel}
       </Button>
     </form>

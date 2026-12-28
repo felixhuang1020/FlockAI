@@ -1,5 +1,9 @@
 import { createAuth } from "@flockai/auth"
-import { openDatabase, openReadinessProbe } from "@flockai/database"
+import {
+  createAgentChatView,
+  openDatabase,
+  openReadinessProbe,
+} from "@flockai/database"
 import { createIm } from "@flockai/im"
 import { websocket } from "@hono/bun"
 import { createApp } from "./app"
@@ -12,6 +16,7 @@ const database = openDatabase(process.env.DATABASE_URL)
 const readiness = openReadinessProbe(process.env.DATABASE_URL)
 const auth = createAuth(database.db, authOrigin, secret, limits)
 const im = createIm(database.db)
+const agentViews = createAgentChatView(database.db)
 const imLimits = readImConfig(process.env)
 const realtime = createRealtime({
   auth,
@@ -32,6 +37,25 @@ const outboxTimer = setInterval(() => {
   if (Date.now() < retryDeliveryAt) return
   delivery ??= im
     .flushOutbox(realtime.publish)
+    .then(() =>
+      agentViews.flush(
+        async ({ id, occurredAt, runId, conversationId, memberIds }) => {
+          const payload = await agentViews.summaryById(runId)
+          if (payload)
+            await realtime.publish(
+              {
+                version: 1,
+                eventId: id,
+                occurredAt: occurredAt.toISOString(),
+                conversationId,
+                type: "agent.run.updated",
+                payload,
+              },
+              memberIds,
+            )
+        },
+      ),
+    )
     .catch(() => {
       retryDeliveryAt = Date.now() + 2_000
       console.error(

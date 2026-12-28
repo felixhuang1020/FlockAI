@@ -77,3 +77,28 @@ test("two users can authenticate and edit their own profiles", async ({
     await other.close()
   }
 })
+
+test("auth forms keep native fallback submissions out of the URL", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: "http://127.0.0.1:3300",
+    javaScriptEnabled: false,
+  })
+  try {
+    const page = await context.newPage()
+    const forms = [
+      ["/register", "创建账户"],
+      ["/login", "登录"],
+    ] as const
+    for (const [route, label] of forms) {
+      await page.goto(route)
+      await expect(page.locator("form")).toHaveAttribute("method", "post")
+      await expect(
+        page.getByRole("button", { name: label, exact: true }),
+      ).toBeDisabled()
+    }
+  } finally {
+    await context.close()
+  }
+})

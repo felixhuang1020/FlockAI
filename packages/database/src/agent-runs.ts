@@ -7,27 +7,41 @@ import {
   submitAgentRunSchema,
 } from "@flockai/protocol"
 import {
+  canExecuteTool,
+  defaultToolRegistry,
+  resolveAllowedTools,
+  sanitizeConfirmedTools,
+  type ToolRegistry,
+} from "@flockai/tools"
+import {
   and,
   asc,
   count,
   desc,
   eq,
   gt,
+  isNotNull,
   isNull,
   lt,
   lte,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm"
+import { alias } from "drizzle-orm/pg-core"
+import { getMembership, lockConversation } from "./groups"
 import type { Database } from "./index"
+import { appendMessage, type Transaction } from "./message-write"
 import {
   actors,
   agentDailyBudget,
+  agentDisplayName,
   agentRunEvents,
   agentRuns,
   agents,
   agentToolPermissions,
   conversationMembers,
+  conversations,
   messages,
   toolExecutions,
   users,
@@ -35,11 +49,25 @@ import {
 
 export type AgentRun = typeof agentRuns.$inferSelect
 export type AgentClaim = { runId: string; leaseId: string }
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0]
 type Query = Database | Transaction
 type EventKind = typeof agentRunEvents.$inferInsert.kind
 const maxClaims = 3
 const maxAttempts = 3
+
+const triggerActors = alias(actors, "run_trigger_actor")
+const agentActors = alias(actors, "run_agent_actor")
+const triggerMembers = alias(conversationMembers, "run_trigger_member")
+const agentMembers = alias(conversationMembers, "run_agent_member")
+
+type Access = {
+  ownerId: string
+  configuration: unknown
+  conversationType: "direct" | "group"
+  visibleAfterSeq: bigint
+  membershipVersion: number
+  agentVisibleAfterSeq: bigint | null
+  agentMembershipVersion: number | null
+}
 
 async function event(tx: Transaction, run: AgentRun, kind: EventKind) {
   await tx
@@ -49,41 +77,86 @@ async function event(tx: Transaction, run: AgentRun, kind: EventKind) {
 
 async function activeAccess(
   tx: Transaction,
-  run: Pick<AgentRun, "agentId" | "actorId" | "conversationId">,
-) {
+  run: Pick<AgentRun, "agentId" | "actorId" | "conversationId"> & {
+    replyActorId?: string | null
+  },
+  includeArchived = false,
+): Promise<Access | undefined> {
+  const conditions: (SQL | undefined)[] = [
+    eq(agents.id, run.agentId),
+    includeArchived ? undefined : eq(agents.enabled, true),
+  ]
+  if (run.replyActorId) {
+    // IM chat runs require the Agent itself to remain an active member.
+    conditions.push(
+      eq(agentActors.id, run.replyActorId),
+      isNotNull(agentMembers.actorId),
+    )
+  }
   const [row] = await tx
     .select({
       ownerId: agents.ownerId,
       configuration: agents.configuration,
-      visibleAfterSeq: conversationMembers.visibleAfterSeq,
-      membershipVersion: conversationMembers.membershipVersion,
+      conversationType: conversations.type,
+      visibleAfterSeq: triggerMembers.visibleAfterSeq,
+      membershipVersion: triggerMembers.membershipVersion,
+      agentVisibleAfterSeq: agentMembers.visibleAfterSeq,
+      agentMembershipVersion: agentMembers.membershipVersion,
     })
     .from(agents)
+    .innerJoin(conversations, eq(conversations.id, run.conversationId))
     .innerJoin(
-      actors,
-      and(eq(actors.userId, agents.ownerId), eq(actors.id, run.actorId)),
+      triggerActors,
+      and(eq(triggerActors.id, run.actorId), eq(triggerActors.type, "human")),
     )
     .innerJoin(
-      conversationMembers,
+      triggerMembers,
       and(
-        eq(conversationMembers.actorId, actors.id),
-        eq(conversationMembers.conversationId, run.conversationId),
+        eq(triggerMembers.conversationId, run.conversationId),
+        eq(triggerMembers.actorId, run.actorId),
+        isNull(triggerMembers.removedAt),
       ),
     )
-    .where(
+    .leftJoin(agentActors, eq(agentActors.agentId, agents.id))
+    .leftJoin(
+      agentMembers,
       and(
-        eq(agents.id, run.agentId),
-        eq(agents.enabled, true),
-        isNull(conversationMembers.removedAt),
+        eq(agentMembers.conversationId, run.conversationId),
+        eq(agentMembers.actorId, agentActors.id),
+        isNull(agentMembers.removedAt),
       ),
     )
-    .for("share")
-  return row
+    // Membership mutations serialize on the conversation FOR UPDATE row lock,
+    // which finish() holds while calling this. Avoid extra join row locks here.
+    .where(and(...conditions))
+  if (!row) return undefined
+  return {
+    ...row,
+    configuration: row.configuration,
+    agentVisibleAfterSeq: row.agentVisibleAfterSeq ?? null,
+    agentMembershipVersion: row.agentMembershipVersion ?? null,
+  }
+}
+
+function isAccessCurrent(
+  run: Pick<AgentRun, "membershipVersion" | "agentMembershipVersion">,
+  access: Access | undefined,
+) {
+  return (
+    !!access &&
+    access.membershipVersion === run.membershipVersion &&
+    (run.agentMembershipVersion === null ||
+      access.agentMembershipVersion === run.agentMembershipVersion)
+  )
+}
+
+async function stillAuthorized(tx: Transaction, run: AgentRun) {
+  return isAccessCurrent(run, await activeAccess(tx, run))
 }
 
 async function trigger(
   tx: Transaction,
-  input: AgentRunInput,
+  input: { triggerMessageId: string; conversationId: string; actorId: string },
   boundary: bigint,
 ) {
   const [row] = await tx
@@ -94,6 +167,25 @@ async function trigger(
         eq(messages.id, input.triggerMessageId),
         eq(messages.conversationId, input.conversationId),
         eq(messages.senderActorId, input.actorId),
+        gt(messages.seq, boundary),
+      ),
+    )
+  return row
+}
+
+async function messageSeqVisible(
+  tx: Transaction,
+  messageId: string,
+  conversationId: string,
+  boundary: bigint,
+) {
+  const [row] = await tx
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(messages.conversationId, conversationId),
         gt(messages.seq, boundary),
       ),
     )
@@ -123,22 +215,19 @@ async function lockClaim(tx: Transaction, claim: AgentClaim) {
   return run
 }
 
-async function stillAuthorized(tx: Transaction, run: AgentRun) {
-  const access = await activeAccess(tx, run)
-  return !!access && access.membershipVersion === run.membershipVersion
-}
-
 async function finish(
   tx: Transaction,
   run: AgentRun,
   state: "completed" | "failed" | "cancelled",
   error?: AgentFailure,
   output?: string,
+  resultMessageId?: string,
 ) {
   const [result] = await tx
     .update(agentRuns)
     .set({
       state,
+      resultMessageId,
       error: error ?? null,
       output: state === "completed" ? output : "",
       finishedAt: sql`clock_timestamp()`,
@@ -162,59 +251,91 @@ async function finish(
   return result
 }
 
-export function createAgentRunStore(db: Database) {
-  async function enqueue(
-    tx: Transaction,
-    input: AgentRunInput,
-    attempt: number,
-    previousRunId?: string,
-  ) {
-    const access = await activeAccess(tx, input)
-    if (!access || !(await trigger(tx, input, access.visibleAfterSeq)))
-      return undefined
-    const configuration = agentConfigurationSchema.parse(access.configuration)
-    const allowedTools = (
-      await tx
-        .select({ name: agentToolPermissions.name })
-        .from(agentToolPermissions)
-        .where(eq(agentToolPermissions.agentId, input.agentId))
-    ).map(({ name }) => name)
-    const [created] = await tx
-      .insert(agentRuns)
-      .values({
-        ...input,
-        attempt,
-        previousRunId,
-        configuration,
-        allowedTools,
-        membershipVersion: access.membershipVersion,
-      })
-      .onConflictDoNothing({
-        target: [
-          agentRuns.agentId,
-          agentRuns.triggerMessageId,
-          agentRuns.attempt,
-        ],
-      })
-      .returning()
-    if (created) {
-      await event(tx, created, "queued")
-      return created
-    }
-    const [existing] = await tx
-      .select()
-      .from(agentRuns)
-      .where(
-        and(
-          eq(agentRuns.agentId, input.agentId),
-          eq(agentRuns.triggerMessageId, input.triggerMessageId),
-          eq(agentRuns.attempt, attempt),
-          eq(agentRuns.membershipVersion, access.membershipVersion),
-        ),
-      )
-    return existing
+export async function enqueueAgentRun(
+  tx: Transaction,
+  input: AgentRunInput,
+  attempt: number,
+  options: {
+    previousRunId?: string
+    replyActorId?: string
+    confirmedTools?: string[]
+    toolRegistry?: ToolRegistry
+  } = {},
+) {
+  const access = await activeAccess(tx, {
+    ...input,
+    replyActorId: options.replyActorId,
+  })
+  if (!access) return undefined
+  const boundary =
+    access.agentVisibleAfterSeq !== null &&
+    access.agentVisibleAfterSeq > access.visibleAfterSeq
+      ? access.agentVisibleAfterSeq
+      : access.visibleAfterSeq
+  if (!(await trigger(tx, input, boundary))) return undefined
+  const configuration = agentConfigurationSchema.parse(access.configuration)
+  const granted = (
+    await tx
+      .select({ name: agentToolPermissions.name })
+      .from(agentToolPermissions)
+      .where(eq(agentToolPermissions.agentId, input.agentId))
+  ).map(({ name }) => name)
+  const registry = options.toolRegistry ?? defaultToolRegistry
+  const confirmedTools = sanitizeConfirmedTools(
+    options.confirmedTools,
+    registry,
+  )
+  const allowedTools = resolveAllowedTools({
+    requested: granted,
+    confirmedTools,
+    registry,
+  })
+  const [created] = await tx
+    .insert(agentRuns)
+    .values({
+      ...input,
+      attempt,
+      previousRunId: options.previousRunId,
+      replyActorId: options.replyActorId,
+      confirmedTools,
+      allowedTools,
+      membershipVersion: access.membershipVersion,
+      agentMembershipVersion: options.replyActorId
+        ? access.agentMembershipVersion
+        : null,
+      configuration,
+    })
+    .onConflictDoNothing({
+      target: [
+        agentRuns.agentId,
+        agentRuns.triggerMessageId,
+        agentRuns.attempt,
+      ],
+    })
+    .returning()
+  if (created) {
+    await event(tx, created, "queued")
+    return created
   }
+  const [existing] = await tx
+    .select()
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.agentId, input.agentId),
+        eq(agentRuns.triggerMessageId, input.triggerMessageId),
+        eq(agentRuns.attempt, attempt),
+        eq(agentRuns.membershipVersion, access.membershipVersion),
+      ),
+    )
+  return existing
+}
 
+export function createAgentRunStore(
+  db: Database,
+  options: { toolRegistry?: ToolRegistry } = {},
+) {
+  const toolRegistry = options.toolRegistry ?? defaultToolRegistry
   return {
     async ready() {
       const [row] = await db.execute<{ ready: boolean }>(sql`select
@@ -223,7 +344,9 @@ export function createAgentRunStore(db: Database) {
         and to_regclass('flockai.agent_tool_permissions') is not null
         and to_regclass('flockai.tool_executions') is not null
         and to_regclass('flockai.agent_run_events') is not null
-        and to_regclass('flockai.agent_daily_budget') is not null as ready`)
+        and to_regclass('flockai.agent_daily_budget') is not null
+        and exists (select 1 from pg_attribute where attrelid = to_regclass('flockai.agent_runs') and attname = 'result_message_id' and not attisdropped)
+        and exists (select 1 from pg_attribute where attrelid = to_regclass('flockai.agent_runs') and attname = 'agent_membership_version' and not attisdropped) as ready`)
       if (!row?.ready) throw new Error("Harness migrations are required")
     },
     async configure(
@@ -248,24 +371,66 @@ export function createAgentRunStore(db: Database) {
       })
     },
     submit: (input: AgentRunInput) =>
-      db.transaction((tx) => enqueue(tx, submitAgentRunSchema.parse(input), 1)),
-    async retry(id: string, actorId: string) {
+      db.transaction((tx) =>
+        enqueueAgentRun(tx, submitAgentRunSchema.parse(input), 1),
+      ),
+    async retry(
+      id: string,
+      actorId: string,
+      options: { viewerUserId?: string; confirmedTools?: string[] } = {},
+    ) {
       return db.transaction(async (tx) => {
         const prior = await readRun(tx, id)
-        if (
-          !prior ||
-          prior.actorId !== actorId ||
-          prior.state !== "failed" ||
-          prior.attempt >= maxAttempts ||
-          !(await stillAuthorized(tx, prior))
-        )
+        if (prior?.state !== "failed" || prior.attempt >= maxAttempts)
           return undefined
+        const access = await activeAccess(tx, prior)
+        if (!access || !isAccessCurrent(prior, access)) return undefined
+        if (prior.replyActorId) {
+          const viewer = await getMembership(tx, prior.conversationId, actorId)
+          if (!viewer) return undefined
+          const visibleTrigger = await messageSeqVisible(
+            tx,
+            prior.triggerMessageId,
+            prior.conversationId,
+            viewer.visibleAfterSeq,
+          )
+          if (!visibleTrigger) return undefined
+          if (
+            prior.actorId !== actorId &&
+            (!options.viewerUserId || access.ownerId !== options.viewerUserId)
+          )
+            return undefined
+        } else if (prior.actorId !== actorId) {
+          return undefined
+        }
+        const [newer] = await tx
+          .select({ id: agentRuns.id })
+          .from(agentRuns)
+          .where(
+            and(
+              eq(agentRuns.agentId, prior.agentId),
+              eq(agentRuns.triggerMessageId, prior.triggerMessageId),
+              gt(agentRuns.attempt, prior.attempt),
+            ),
+          )
+          .limit(1)
+        if (newer) return undefined
         const { agentId, conversationId, triggerMessageId } = prior
-        return enqueue(
+        return enqueueAgentRun(
           tx,
-          { agentId, conversationId, triggerMessageId, actorId },
+          {
+            agentId,
+            conversationId,
+            triggerMessageId,
+            actorId: prior.actorId,
+          },
           prior.attempt + 1,
-          prior.id,
+          {
+            previousRunId: prior.id,
+            replyActorId: prior.replyActorId ?? undefined,
+            confirmedTools: options.confirmedTools,
+            toolRegistry,
+          },
         )
       })
     },
@@ -316,20 +481,31 @@ export function createAgentRunStore(db: Database) {
         }
       })
     },
-    async cancel(id: string, actorId: string) {
+    async cancel(
+      id: string,
+      actorId: string,
+      options: { viewerUserId?: string } = {},
+    ) {
       return db.transaction(async (tx) => {
         const [run] = await tx
           .select()
           .from(agentRuns)
           .where(eq(agentRuns.id, id))
           .for("update")
-        if (
-          !run ||
-          run.actorId !== actorId ||
-          !["queued", "running"].includes(run.state) ||
-          !(await stillAuthorized(tx, run))
-        )
-          return false
+        if (!run || !["queued", "running"].includes(run.state)) return false
+        if (!run.replyActorId) {
+          if (run.actorId !== actorId || !(await stillAuthorized(tx, run)))
+            return false
+          await finish(tx, run, "cancelled")
+          return true
+        }
+        const viewer = await getMembership(tx, run.conversationId, actorId)
+        if (!viewer) return false
+        const isTrigger = run.actorId === actorId
+        const isAgentOwner =
+          !!options.viewerUserId &&
+          (await activeAccess(tx, run))?.ownerId === options.viewerUserId
+        if (!isTrigger && !isAgentOwner) return false
         await finish(tx, run, "cancelled")
         return true
       })
@@ -343,7 +519,7 @@ export function createAgentRunStore(db: Database) {
           .for("update")
         if (run?.state !== "queued") return { status: "ignored" } as const
         const access = await activeAccess(tx, run)
-        if (!access || access.membershipVersion !== run.membershipVersion) {
+        if (!access || !isAccessCurrent(run, access)) {
           await finish(tx, run, "failed", "ACCESS_REVOKED")
           return { status: "ignored" } as const
         }
@@ -420,6 +596,7 @@ export function createAgentRunStore(db: Database) {
           status: "claimed",
           run: claimed,
           claim: { runId: run.id, leaseId },
+          group: access.conversationType === "group",
         } as const
       })
     },
@@ -428,20 +605,53 @@ export function createAgentRunStore(db: Database) {
         const run = await lockClaim(tx, claim)
         if (!run) return undefined
         const access = await activeAccess(tx, run)
-        if (!access || access.membershipVersion !== run.membershipVersion)
-          return undefined
-        const anchor = await trigger(tx, run, access.visibleAfterSeq)
+        if (!access || !isAccessCurrent(run, access)) return undefined
+        const boundary =
+          run.agentMembershipVersion !== null &&
+          access.agentVisibleAfterSeq !== null &&
+          access.agentVisibleAfterSeq > access.visibleAfterSeq
+            ? access.agentVisibleAfterSeq
+            : access.visibleAfterSeq
+        const anchor = await trigger(tx, run, boundary)
         if (!anchor) return undefined
+        if (access.conversationType === "group") {
+          const rows = await tx
+            .select({
+              text: messages.text,
+              own: sql<boolean>`${messages.senderActorId} = ${run.actorId}`,
+              assistant: sql<boolean>`${messages.senderActorId} = ${run.replyActorId}`,
+              senderName: sql<string>`coalesce(${users.name}, ${agentDisplayName})`,
+            })
+            .from(messages)
+            .innerJoin(actors, eq(actors.id, messages.senderActorId))
+            .leftJoin(users, eq(users.id, actors.userId))
+            .leftJoin(agents, eq(agents.id, actors.agentId))
+            .where(
+              and(
+                eq(messages.conversationId, run.conversationId),
+                gt(messages.seq, boundary),
+                lte(messages.seq, anchor.seq),
+              ),
+            )
+            .orderBy(desc(messages.seq))
+            .limit(40)
+          return rows.reverse()
+        }
         const rows = await tx
           .select({
             text: messages.text,
             own: sql<boolean>`${messages.senderActorId} = ${run.actorId}`,
+            ...(run.replyActorId
+              ? {
+                  assistant: sql<boolean>`${messages.senderActorId} = ${run.replyActorId}`,
+                }
+              : {}),
           })
           .from(messages)
           .where(
             and(
               eq(messages.conversationId, run.conversationId),
-              gt(messages.seq, access.visibleAfterSeq),
+              gt(messages.seq, boundary),
               lte(messages.seq, anchor.seq),
             ),
           )
@@ -485,11 +695,39 @@ export function createAgentRunStore(db: Database) {
       return db.transaction(async (tx) => {
         const run = await lockClaim(tx, claim)
         if (!run) return false
-        if (!(await stillAuthorized(tx, run)))
+        // Acquire the conversation before the agent, matching message submission.
+        const access =
+          "output" in result && run.replyActorId
+            ? await lockConversation(
+                tx,
+                run.conversationId,
+                run.actorId,
+                "update",
+              )
+            : undefined
+        if (access === null || !(await stillAuthorized(tx, run)))
           await finish(tx, run, "failed", "ACCESS_REVOKED")
         else if ("error" in result)
           await finish(tx, run, "failed", result.error)
-        else await finish(tx, run, "completed", undefined, result.output)
+        else {
+          const reply =
+            access && run.replyActorId
+              ? await appendMessage(tx, access.conversation, {
+                  senderActorId: run.replyActorId,
+                  clientMessageId: run.id,
+                  text: result.output,
+                  format: "markdown",
+                })
+              : undefined
+          await finish(
+            tx,
+            run,
+            "completed",
+            undefined,
+            result.output,
+            reply?.id,
+          )
+        }
         return true
       })
     },
@@ -499,6 +737,12 @@ export function createAgentRunStore(db: Database) {
         const run = await lockClaim(tx, claim)
         if (
           !run?.allowedTools.includes(name) ||
+          !canExecuteTool({
+            name,
+            allowedTools: run.allowedTools,
+            confirmedTools: run.confirmedTools,
+            registry: toolRegistry,
+          }) ||
           !(await stillAuthorized(tx, run))
         )
           return undefined

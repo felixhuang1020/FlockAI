@@ -14,7 +14,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 
 产品理念参考现代即时通信与 AI 协作产品，但 FlockAI 是独立设计的项目，不隶属于或复制 WhatsApp、Grok Bot、Teamily AI。
 
-> **M4 提供独立 Agent Harness。** 真人工作区继续提供 M3 的联系人、私聊、群聊、已读与引用等功能。Agent Harness 通过离线测试入口运行，AI 私聊计划在 M5 接入。当前未发布版本。
+> **M6 提供人机群协作。** 在 AI 私聊基础上，自己的 Agent 可以作为群成员加入群聊，被结构化 @mention 后流式回复并群内共享；支持取消、失败重试、工具安全摘要与单独授权的执行审计。真人私聊和群聊仍可使用。当前未发布版本。
 
 ## 产品目标
 
@@ -52,7 +52,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 | 测试                 | bun:test、Playwright                               |
 | 部署                 | Docker Compose                                     |
 
-M0 固定 Bun 1.4.5、Next.js 16.5.3、Hono 5.0.6、Drizzle ORM 0.45.4 和 PostgreSQL 18.7。M1 使用 Better Auth 1.7.32 和 Playwright 1.66.1。M4 使用 Vercel AI SDK 7.1.21、BullMQ 6.9.3、ioredis 6.2.0 和 Redis 7.4.9。应用依赖由 `bun.lock` 锁定。表中其他能力按里程碑引入。
+M0 固定 Bun 1.4.5、Next.js 16.5.3、Hono 5.0.6、Drizzle ORM 0.45.4 和 PostgreSQL 18.7。M1 使用 Better Auth 1.7.32 和 Playwright 1.66.1。M4 使用 Vercel AI SDK 7.1.21、BullMQ 6.9.3、ioredis 6.2.0 和 Redis 7.4.9。M6 未新增第三方运行时依赖。应用依赖由 `bun.lock` 锁定。表中其他能力按里程碑引入。
 
 ## 架构（目标）
 
@@ -83,7 +83,7 @@ apps/web            Next.js Web、账户页面和 IM 工作区
 apps/server         Hono API、认证、WebSocket 和 IM outbox 投递
 apps/worker         独立 Agent 队列消费和 Harness outbox 投递
 packages/agent      模型适配、流式执行、上下文与预算
-packages/tools      只读工具与输入输出契约
+packages/tools      工具契约与注册表、确认/allowlist 策略、MCP allowlist 与 SSRF 网络守卫
 packages/auth       Better Auth 服务端配置
 packages/database   Drizzle schema、迁移和用户身份查询
 packages/im         好友、会话权限和消息协议映射
@@ -118,48 +118,49 @@ curl -fsS http://127.0.0.1:3001/api/v1/healthz
 curl -fsS http://127.0.0.1:3001/api/v1/readyz
 ```
 
-`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且当前认证、IM 数据表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表，M2 迁移增加会话、成员、消息和 outbox，M3 增加好友关系、群成员权限、读游标和引用。M4 增加独立的 Harness 数据表。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
+`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且当前认证、IM 数据表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表，M2 迁移增加会话、成员、消息和 outbox，M3 增加好友关系、群成员权限、读游标和引用。M4 增加独立的 Harness 数据表，M5 补齐 Agent actor 与私聊运行关联，M6 增加结构化提及表和 run 的 Agent 成员版本、工具确认快照列。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
 
 前台按 Ctrl+C 停止 Web 和 API，再运行 `docker compose stop postgres` 停止开发数据库，数据保存在命名卷中。若端口冲突，调整下表中对应配置。改 PostgreSQL 端口时同步修改 `DATABASE_URL`。
 
 ### 环境变量
 
-| 变量                                        | 默认值或要求                                       | 用途                                                        |
-| ------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
-| `POSTGRES_PASSWORD`                         | 首次启动前设置                                     | Compose 初始化开发数据库所用密码。已有卷沿用初始化时的密码  |
-| `POSTGRES_PORT`                             | `55432`                                            | 主机回环地址上的 PostgreSQL 端口                            |
-| `DATABASE_URL`                              | 必填                                               | API 就绪检查和迁移使用的服务端连接串                        |
-| `PORT`                                      | `3000`                                             | Web 端口，修改后同步更新 `APP_ORIGIN`                       |
-| `APP_ORIGIN`                                | `http://127.0.0.1:3000`                            | Hono 允许的单个 Web 来源                                    |
-| `SERVER_PORT`                               | `3001`                                             | API 端口，修改后同步更新公开 API 和 WebSocket 地址          |
-| `BETTER_AUTH_URL`                           | 默认沿用 `APP_ORIGIN`                              | 浏览器可访问的认证来源，必须与 `APP_ORIGIN` 一致            |
-| `BETTER_AUTH_SECRET`                        | 必填                                               | 服务端认证密钥，至少 32 个字符                              |
-| `INTERNAL_API_ORIGIN`                       | `http://127.0.0.1:<SERVER_PORT>`                   | Web 转发 HTTP 请求使用的 API 地址，构建和运行时保持一致     |
-| `AUTH_RATE_WINDOW_SECONDS`                  | `60`                                               | 注册和登录限流时长                                          |
-| `AUTH_SIGN_UP_LIMIT`、`AUTH_SIGN_IN_LIMIT`  | `10`、`20`                                         | 每个 API 进程在窗口内允许的注册和登录请求数                 |
-| `NEXT_PUBLIC_API_ORIGIN`                    | `http://127.0.0.1:3001`                            | 浏览器访问的公开 API 地址，生产构建时写入 Web 构建产物      |
-| `NEXT_PUBLIC_WS_ORIGIN`                     | HTTP 页面沿用公开 API 地址，HTTPS 页面使用同源 WSS | 浏览器使用的 WebSocket 来源，构建时注入                     |
-| `IM_PAGE_SIZE`                              | `30`                                               | 会话和消息的默认分页大小，单页最多 100 条                   |
-| `IM_MESSAGE_LENGTH`、`IM_WRITES_PER_MINUTE` | `4000`、`120`                                      | 正文长度上限以及单个 Actor 每分钟可发起的私聊和发送请求总数 |
-| `IM_SOCKETS_PER_ACTOR`、`IM_MAX_SOCKETS`    | `8`、`256`                                         | 单个 Actor 和单个 API 进程的 WebSocket 连接上限             |
+| 变量                                        | 默认值或要求                                       | 用途                                                                              |
+| ------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `POSTGRES_PASSWORD`                         | 首次启动前设置                                     | Compose 初始化开发数据库所用密码。已有卷沿用初始化时的密码                        |
+| `POSTGRES_PORT`                             | `55432`                                            | 主机回环地址上的 PostgreSQL 端口                                                  |
+| `DATABASE_URL`                              | 必填                                               | API 就绪检查和迁移使用的服务端连接串                                              |
+| `PORT`                                      | `3000`                                             | Web 端口，修改后同步更新 `APP_ORIGIN`                                             |
+| `APP_ORIGIN`                                | `http://127.0.0.1:3000`                            | Hono 允许的单个 Web 来源                                                          |
+| `SERVER_PORT`                               | `3001`                                             | API 端口，修改后同步更新公开 API 和 WebSocket 地址                                |
+| `BETTER_AUTH_URL`                           | 默认沿用 `APP_ORIGIN`                              | 浏览器可访问的认证来源，必须与 `APP_ORIGIN` 一致                                  |
+| `BETTER_AUTH_SECRET`                        | 必填                                               | 服务端认证密钥，至少 32 个字符                                                    |
+| `INTERNAL_API_ORIGIN`                       | `http://127.0.0.1:<SERVER_PORT>`                   | Web 转发 HTTP 请求使用的 API 地址，构建和运行时保持一致                           |
+| `AUTH_RATE_WINDOW_SECONDS`                  | `60`                                               | 注册和登录限流时长                                                                |
+| `AUTH_SIGN_UP_LIMIT`、`AUTH_SIGN_IN_LIMIT`  | `10`、`20`                                         | 每个 API 进程在窗口内允许的注册和登录请求数                                       |
+| `NEXT_PUBLIC_API_ORIGIN`                    | `http://127.0.0.1:3001`                            | 浏览器访问的公开 API 地址，生产构建时写入 Web 构建产物                            |
+| `NEXT_PUBLIC_WS_ORIGIN`                     | HTTP 页面沿用公开 API 地址，HTTPS 页面使用同源 WSS | 浏览器使用的 WebSocket 来源，构建时注入                                           |
+| `IM_PAGE_SIZE`                              | `30`                                               | 会话和消息的默认分页大小，单页最多 100 条                                         |
+| `IM_MESSAGE_LENGTH`、`IM_WRITES_PER_MINUTE` | `4000`、`120`                                      | 正文长度上限以及单个 Actor 每分钟可发起的私聊和发送请求总数                       |
+| `IM_SOCKETS_PER_ACTOR`、`IM_MAX_SOCKETS`    | `8`、`256`                                         | 单个 Actor 和单个 API 进程的 WebSocket 连接上限                                   |
+| `AGENT_MODELS`                              | `[]`（空数组时不可新建 Agent）                     | 可选模型清单 JSON，按供应商在 Worker 配置 `OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY` |
 
 `.env` 仅在本机保存，服务端凭据不得放到 `NEXT_PUBLIC_*` 变量中。开发环境服务绑定主机回环地址。生产模式要求 HTTPS。注册与登录按端点在单个 API 进程内共享限流额度，客户端提交的转发 IP 头不参与限流。M1 支持修改显示名，邮件验证与找回密码仍待安排。
 
 ### 常用命令
 
-| 命令                       | 功能                                                  |
-| -------------------------- | ----------------------------------------------------- |
-| `bun run dev`              | 同时启动 Web 和 API                                   |
-| `bun run dev:worker`       | 独立启动 Harness Worker                               |
-| `bun run build`            | 构建 Hono API、Worker 和 Next.js Web                  |
-| `bun run typecheck`        | 检查所有工作区的 TypeScript                           |
-| `bun run lint`             | 执行 Biome lint                                       |
-| `bun run format:check`     | 检查 Biome 格式                                       |
-| `bun run test`             | 测试 API、协议、环境配置及超时行为                    |
-| `bun run test:integration` | 使用独立 PostgreSQL 和 Redis 验证 IM 与 Agent Harness |
-| `bun run test:e2e`         | 使用 Chromium 验证认证、私聊恢复、群聊与成员撤权      |
-| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照                 |
-| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库                      |
+| 命令                       | 功能                                                    |
+| -------------------------- | ------------------------------------------------------- |
+| `bun run dev`              | 同时启动 Web 和 API                                     |
+| `bun run dev:worker`       | 独立启动 Harness Worker                                 |
+| `bun run build`            | 构建 Hono API、Worker 和 Next.js Web                    |
+| `bun run typecheck`        | 检查所有工作区的 TypeScript                             |
+| `bun run lint`             | 执行 Biome lint                                         |
+| `bun run format:check`     | 检查 Biome 格式                                         |
+| `bun run test`             | 单元测试（API、协议、工具策略/SSRF、Agent 上下文、SDK） |
+| `bun run test:integration` | 使用独立 PostgreSQL 和 Redis 验证 IM、AI 私聊与群协作   |
+| `bun run test:e2e`         | 使用 Chromium 验证认证、真人聊天、AI 私聊和群协作       |
+| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照                   |
+| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库                        |
 
 ### 本地验收环境
 
@@ -177,9 +178,50 @@ bun --bun playwright install chromium
 bun run test:e2e
 ```
 
-集成与 E2E 脚本要求 `TEST_DATABASE_URL` 是回环地址上的 `flockai_test` 数据库。集成测试还需要独立的回环 `TEST_REDIS_URL`，会短暂停止该 Redis 实例处理命令以验证恢复。Playwright 临时使用 Web 端口 3300 和 API 端口 3301。运行前停掉同一工作目录中的其他 Next.js 开发进程。
+集成与 E2E 脚本要求 `TEST_DATABASE_URL` 是回环地址上的 `flockai_test` 数据库。集成测试和 AI/群协作 E2E 还需要独立的回环 `TEST_REDIS_URL`。集成测试会短暂停止该 Redis 实例处理命令以验证恢复。Playwright 临时使用 Web 端口 3300 和 API 端口 3301。运行前停掉同一工作目录中的其他 Next.js 开发进程。由于 E2E 在测试进程内为不同用例注入不同 mock 模型并共享测试库 `agent_runs` outbox，Playwright 配置 `workers: 1` 串行执行用例。
 
-验收结果见 [M4 进度](./ROADMAP.md#8-m4--agent-harnessw79)。
+验收结果见 [M5 进度](./ROADMAP.md#9-m5--ai-私聊w10) 与 [M6 进度](./ROADMAP.md#10-m6--人机群协作w1113)。
+
+### AI 私聊
+
+在 `.env` 中配置 `AGENT_MODELS`，值为由 `provider` 和 `model` 组成的 JSON 数组。模型清单为空时，工作区无法创建新 Agent。按供应商在 Worker 配置 `OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY`。实际调用会把当前私聊中的有限可见文本发送给所选供应商，并消耗对应额度。
+
+启动 PostgreSQL 和 Redis，应用迁移并运行 `bun run dev`。在另一个终端运行 `bun run dev:worker`。在工作区选择「新建会话 → Agent 私聊」，配置名称、头像、人设、模型和可选的只读文本统计工具，然后开始私聊。
+
+生成中的回复可以取消。失败后可以在原触发消息下重试，刷新或重连会恢复快照或已落库的最终回复。归档保留 Agent 身份和消息历史，停止发起新的生成。Agent 私聊仅对 Agent 所有者开放。
+
+| 方法与路径                                 | 用途                                      |
+| ------------------------------------------ | ----------------------------------------- |
+| `GET/POST /api/v1/agents`                  | 查询自己的 Agent 和可选模型，或创建 Agent |
+| `GET/PATCH/DELETE /api/v1/agents/:id`      | 读取、编辑或归档自己的 Agent              |
+| `POST /api/v1/conversations`               | 用 Agent 的 `peerActorId` 创建或打开私聊  |
+| `GET /api/v1/conversations/:id/agent-runs` | 获取有权查看的近期运行状态和快照          |
+| `GET /api/v1/agent-runs/:id`               | 获取单次运行状态、快照和工具摘要          |
+| `POST /api/v1/agent-runs/:id/cancel`       | 取消排队或正在执行的 run                  |
+| `POST /api/v1/agent-runs/:id/retry`        | 为失败 run 创建关联尝试                   |
+
+浏览器通过 `agent-dm` 能力接收 Agent 事件。增量缺口通过 HTTP 快照补齐，正式回复使用原有消息接口按 `seq` 补拉。使用上面的隔离环境运行 `bun run test:e2e tests/e2e/agent.spec.ts`，可用 mock 模型验证私聊流程。详见 [M5 AI 私聊 ADR](./docs/adr/0004-m5-agent-private-chat.md)。
+
+### 人机群协作
+
+只有 **Agent 所有者** 可以把自己的已启用 Agent 添加进群（普通成员也能添加自己的 Agent；群主和管理员可按原有规则邀请真人好友）。创建群时勾选「我的 Agent」后必须勾选数据告知确认；群内已有 Agent 时，可在「群信息 → 群成员 → 邀请我的 Agent」选择并确认告知。Agent 在群内角色固定为 `member`，不能被设为管理员；群内成员可随时看到 AI 数据处理范围提示（触发消息与双方可见的近期上下文会发送给模型供应商，回复群内共享）。
+
+在群输入框点击 `@` 或输入 `@` 打开提及列表，选中后生成结构化提及标签。只有被 `mentionActorIds` 明确提及的群内启用 Agent 会触发 run；正文里手写 `@名字` 不触发，AI 回复也不会触发其他 Agent。同一会话同一 Agent 串行执行，不同 Agent 受限并行。所有能看到触发消息的当前群成员都能实时看到同一份流式增量和最终回复；晚入群成员看不到入群前的 run。触发者本人或 Agent 所有者可以取消或重试失败的 run（最多 3 次尝试）；重试不会自动恢复已确认的副作用工具授权，需重新显式确认。
+
+群内公开的 `tools` 只有固定标签与状态摘要，不展示工具参数或原始结果。`GET /api/v1/agent-runs/:id/audit` 仅对触发者或 Agent 所有者开放，返回模型、用量、工具快照与状态时间线，不返回工具输入输出原文。默认第一方注册表只提供只读 `text_stats`；工具策略层支持副作用工具按 run 确认，MCP 工具受 `server` + `tool` 双层 allowlist 约束且默认全拒——外部第三方 MCP server 的实际网络/进程连接默认不开启（详见 ADR 的范围记录）。`@flockai/tools` 同时提供 SSRF 地址校验、逐跳重定向复验、大小/类型限制与滑动窗口限流守卫。
+
+| 方法与路径                                 | 群协作相关入参与用途                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `POST /api/v1/conversations`               | 建群可附 `agentActorIds` 与 `agentDataNoticeAccepted: true`                                   |
+| `POST /api/v1/conversations/:id/members`   | 邀请 Agent 时提交其 actor `actorId` 与 `agentDataNoticeAccepted: true`                        |
+| `POST /api/v1/conversations/:id/messages`  | 可附 `mentionActorIds`（结构化提及）与 `confirmedTools`（本次触发确认的工具名，默认空）       |
+| `GET /api/v1/conversations/:id/agent-runs` | 当前有效成员获取其对触发消息可见的近期 run 摘要与运行中快照                                   |
+| `GET /api/v1/agent-runs/:id`               | 获取单次 chat run 状态、快照和安全工具摘要                                                    |
+| `GET /api/v1/agent-runs/:id/audit`         | 仅触发者或 Agent 所有者获取执行审计详情                                                       |
+| `POST /api/v1/agent-runs/:id/cancel`       | 触发者或 Agent 所有者取消排队或运行中的 run                                                   |
+| `POST /api/v1/agent-runs/:id/retry`        | 触发者或 Agent 所有者对最新失败 run 重试；可选 JSON 体 `{ "confirmedTools": [...] }` 重新确认 |
+
+WS 订阅沿用 `hello` 的 `agent-dm` 能力（群聊同时声明 `group-im`），接收 `agent.run.updated` / `agent.run.delta` / `agent.run.refresh` 与正常 `message.created`。使用隔离环境运行 `bun --bun playwright test tests/e2e/group-agent.spec.ts` 可用 mock 模型验证双真人双 Agent 群协作。详见 [M6 群协作 ADR](./docs/adr/0005-m6-group-collaboration.md)。
 
 ### 独立 Agent Harness
 

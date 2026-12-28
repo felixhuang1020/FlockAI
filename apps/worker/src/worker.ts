@@ -5,6 +5,7 @@ import {
 } from "@flockai/agent"
 import type { AgentRunStore } from "@flockai/database"
 import { type AgentLimits, agentJobSchema } from "@flockai/protocol"
+import type { ToolRegistry } from "@flockai/tools"
 import { DelayedError, Queue, Worker } from "bullmq"
 import { Redis } from "ioredis"
 
@@ -39,12 +40,14 @@ export function createAgentWorker({
   limits,
   resolveModel,
   prefix = "flockai-agent",
+  toolRegistry,
 }: {
   store: AgentRunStore
   redisUrl: string
   limits: AgentLimits
   resolveModel: ModelResolver
   prefix?: string
+  toolRegistry?: ToolRegistry
 }) {
   const producer = new Redis(redisUrl, {
     maxRetriesPerRequest: 1,
@@ -72,7 +75,7 @@ export function createAgentWorker({
         throw new DelayedError()
       }
       if (result.status !== "claimed") return
-      const { claim, run } = result
+      const { claim, run, group } = result
       const control = new AbortController()
       const timeout = AbortSignal.timeout(limits.timeoutMs)
       const signal = AbortSignal.any([control.signal, timeout])
@@ -101,6 +104,8 @@ export function createAgentWorker({
           signal.throwIfAborted()
           return executeAgent({
             history,
+            group,
+            registry: toolRegistry,
             limits,
             signal,
             model: resolveModel(run.configuration.model),

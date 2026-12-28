@@ -1,4 +1,10 @@
 import {
+  type AgentSettings,
+  agentDirectorySchema,
+  agentRecordSchema,
+  agentRunAuditSchema,
+  agentRunListSchema,
+  agentRunSummarySchema,
   apiErrorSchema,
   contactPageSchema,
   conversationDetailSchema,
@@ -94,6 +100,8 @@ export function sendMessage(
     text: string
     format?: "markdown" | "plain"
     replyToMessageId?: string
+    mentionActorIds?: string[]
+    confirmedTools?: string[]
   },
 ) {
   return request(messagePath(conversationId), messageSchema, { body: input })
@@ -134,19 +142,39 @@ export const respondToFriend = (id: string, status: "accepted" | "rejected") =>
     body: { status },
   })
 
-export const startGroup = (title: string, peerActorIds: string[]) =>
+export const startGroup = (
+  title: string,
+  peerActorIds: string[],
+  agentActorIds: string[] = [],
+  agentDataNoticeAccepted = false,
+) =>
   request(conversationsPath, conversationSchema, {
-    body: { type: "group", title, peerActorIds },
+    body: {
+      type: "group",
+      title,
+      peerActorIds,
+      ...(agentActorIds.length
+        ? { agentActorIds, agentDataNoticeAccepted }
+        : {}),
+    },
   })
 
 export function changeMember(
   id: string,
   actorId: string,
   action: "invite" | "remove" | "admin" | "member",
+  options?: { agentDataNoticeAccepted?: boolean },
 ) {
   const members = `${conversationPath(id)}/members`
   if (action === "invite")
-    return request(members, okSchema, { body: { actorId } })
+    return request(members, okSchema, {
+      body: {
+        actorId,
+        ...(options?.agentDataNoticeAccepted
+          ? { agentDataNoticeAccepted: true as const }
+          : {}),
+      },
+    })
   const target = `${members}/${encodeURIComponent(actorId)}`
   if (action === "remove")
     return request(target, okSchema, { method: "DELETE" })
@@ -155,3 +183,34 @@ export function changeMember(
 
 export const markConversationRead = (id: string, seq: string) =>
   request(`${conversationPath(id)}/read`, readResultSchema, { body: { seq } })
+
+export const agentDirectory = (signal?: AbortSignal) =>
+  request("/api/v1/agents", agentDirectorySchema, { signal })
+export function saveAgent(body: AgentSettings, id?: string) {
+  return request(
+    id ? `/api/v1/agents/${encodeURIComponent(id)}` : "/api/v1/agents",
+    agentRecordSchema,
+    { method: id ? "PATCH" : "POST", body },
+  )
+}
+export const archiveAgent = (id: string) =>
+  request(`/api/v1/agents/${encodeURIComponent(id)}`, okSchema, {
+    method: "DELETE",
+  })
+export const listAgentRuns = (id: string, signal?: AbortSignal) =>
+  request(`${conversationPath(id)}/agent-runs`, agentRunListSchema, { signal })
+export const cancelAgentRun = (id: string) =>
+  request(`/api/v1/agent-runs/${encodeURIComponent(id)}/cancel`, okSchema, {
+    method: "POST",
+  })
+export const retryAgentRun = (id: string, confirmedTools?: string[]) =>
+  request(
+    `/api/v1/agent-runs/${encodeURIComponent(id)}/retry`,
+    agentRunSummarySchema,
+    { method: "POST", body: confirmedTools ? { confirmedTools } : {} },
+  )
+export const getAgentRunAudit = (id: string) =>
+  request(
+    `/api/v1/agent-runs/${encodeURIComponent(id)}/audit`,
+    agentRunAuditSchema,
+  )

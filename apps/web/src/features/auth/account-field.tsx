@@ -8,7 +8,7 @@ export function AccountField({ id, label, ...input }: FieldProps) {
       {label}
       <input
         id={id}
-        className="h-11 w-full rounded-md border border-input bg-card px-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="h-11 w-full rounded-xl border border-input bg-surface px-3.5 text-[15px] text-ink transition-shadow outline-none placeholder:text-quiet focus:border-primary/40 focus:ring-4 focus:ring-ring/15"
         {...input}
       />
     </label>

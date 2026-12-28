@@ -14,9 +14,11 @@ import {
   useQueryClient,
 } from "@tanstack/react-query"
 import { type FormEvent, useState } from "react"
+import { IconSearch, IconUserPlus, IconUsers } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { AccountField } from "@/features/auth/account-field"
 import { useChatState } from "./chat-state"
+import { avatarStyleFor } from "./conversation-list"
 import { listKey } from "./history"
 
 const friendsKey = ["im", "friends"] as const
@@ -77,33 +79,68 @@ export function Contacts({
   return (
     <section
       aria-label="联系人"
-      className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5"
+      className="flex flex-col gap-6 rounded-[20px] border border-line-soft bg-surface p-5 sm:p-7"
     >
-      <h2 className="text-xl font-semibold">联系人</h2>
+      <div className="flex items-center gap-3">
+        <span className="grid size-11 place-items-center rounded-2xl bg-mint-soft text-brand-text">
+          <IconUsers className="size-5" />
+        </span>
+        <div>
+          <h2 className="text-xl font-bold text-ink">联系人</h2>
+          <p className="text-xs text-subtle">
+            搜索用户、处理好友申请，或直接发起私聊
+          </p>
+        </div>
+      </div>
+
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-        <AccountField
-          id="contact-search"
-          name="query"
-          label="显示名或 Actor ID"
-          minLength={2}
-          maxLength={80}
-          required
-        />
-        <Button type="submit">搜索</Button>
+        <div className="min-w-[14rem] flex-1">
+          <AccountField
+            id="contact-search"
+            name="query"
+            label="显示名或 Actor ID"
+            minLength={2}
+            maxLength={80}
+            placeholder="至少输入 2 个字符"
+            required
+          />
+        </div>
+        <Button type="submit" className="h-11 px-5">
+          <IconSearch className="size-4" />
+          搜索
+        </Button>
       </form>
-      {search.isError && <p role="alert">搜索失败，请重试。</p>}
-      {query && search.data?.items.length === 0 && <p>未找到联系人。</p>}
+      {search.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          搜索失败，请重试。
+        </p>
+      )}
+      {query && search.data?.items.length === 0 && (
+        <p className="rounded-xl bg-inset px-4 py-3 text-sm text-subtle">
+          未找到联系人。
+        </p>
+      )}
       <ul className="flex flex-col gap-2">
         {search.data?.items.map((item) => (
           <li
             key={item.actorId}
-            className="flex items-center justify-between gap-3"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-soft bg-inset/60 px-4 py-3"
           >
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="wrap-anywhere">{item.name}</span>
-              <code className="wrap-anywhere text-xs text-muted-foreground">
-                {item.actorId}
-              </code>
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                aria-hidden="true"
+                className={`grid size-10 shrink-0 place-items-center rounded-full text-sm font-bold ${avatarStyleFor(item.name)}`}
+              >
+                {Array.from(item.name)[0] ?? "·"}
+              </span>
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate font-semibold text-ink">
+                  {item.name}
+                </span>
+                <code className="wrap-anywhere font-mono text-xs text-subtle">
+                  {item.actorId}
+                </code>
+              </div>
             </div>
             <Button
               variant="outline"
@@ -120,13 +157,15 @@ export function Contacts({
                 action.mutate({ id: item.actorId, kind: "request" })
               }
             >
+              <IconUserPlus className="size-3.5" />
               发送好友申请
             </Button>
           </li>
         ))}
       </ul>
-      <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
-        <h3 className="font-medium">好友与申请</h3>
+
+      <div className="flex items-center justify-between gap-3 border-t border-line-soft pt-5">
+        <h3 className="text-sm font-semibold text-ink">好友与申请</h3>
         <Button
           size="sm"
           variant="outline"
@@ -136,16 +175,30 @@ export function Contacts({
         </Button>
       </div>
       {friends.isSuccess && !rows.length && (
-        <p className="text-sm text-muted-foreground">暂无好友申请。</p>
+        <p className="rounded-2xl bg-inset px-4 py-6 text-center text-sm text-subtle">
+          暂无好友申请。在上方搜索其他用户即可发送好友邀请。
+        </p>
       )}
-      {friends.isError && <p role="alert">无法加载好友。</p>}
-      <ul className="flex flex-col gap-3">
+      {friends.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          无法加载好友。
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
         {rows.map((row) => (
           <li
             key={row.id}
-            className="flex flex-wrap items-center justify-between gap-3"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-soft bg-surface px-4 py-3"
           >
-            <span>{row.peer.name}</span>
+            <div className="flex items-center gap-3">
+              <span
+                aria-hidden="true"
+                className={`grid size-9 shrink-0 place-items-center rounded-full text-xs font-bold ${avatarStyleFor(row.peer.name)}`}
+              >
+                {Array.from(row.peer.name)[0] ?? "·"}
+              </span>
+              <span className="font-medium text-ink">{row.peer.name}</span>
+            </div>
             {row.status === "accepted" ? (
               <Button
                 size="sm"
@@ -180,7 +233,7 @@ export function Contacts({
                 </Button>
               </div>
             ) : (
-              <span className="text-sm text-muted-foreground">
+              <span className="rounded-full bg-mint px-3 py-1 text-xs text-brand-text">
                 {row.status === "pending" ? "等待接受" : "已拒绝"}
               </span>
             )}
@@ -188,7 +241,11 @@ export function Contacts({
         ))}
       </ul>
       {friends.hasNextPage && (
-        <Button variant="outline" onClick={() => void friends.fetchNextPage()}>
+        <Button
+          variant="outline"
+          className="self-center"
+          onClick={() => void friends.fetchNextPage()}
+        >
           更多好友
         </Button>
       )}

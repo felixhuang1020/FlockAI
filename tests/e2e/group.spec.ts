@@ -29,8 +29,8 @@ async function becomeFriends(requester: Page, recipient: Page, name: string) {
   await expect(
     recipient.getByRole("button", { name: "打开私聊" }),
   ).toBeVisible()
-  await recipient.getByRole("button", { name: "返回聊天" }).click()
-  await requester.getByRole("button", { name: "返回聊天" }).click()
+  await recipient.getByRole("button", { name: "会话", exact: true }).click()
+  await requester.getByRole("button", { name: "会话", exact: true }).click()
 }
 
 async function send(page: Page, text: string) {
@@ -58,6 +58,7 @@ test("friends can form a private group, acknowledge messages, reply and revoke a
     await becomeFriends(page, bob, bobName)
     await becomeFriends(page, charlie, charlieName)
 
+    await page.getByRole("button", { name: "新建会话" }).click()
     await page.locator("summary").filter({ hasText: "创建群聊" }).click()
     await page.getByLabel("群名称").fill(groupName)
     await page.getByRole("checkbox", { name: bobName }).check()
@@ -86,6 +87,7 @@ test("friends can form a private group, acknowledge messages, reply and revoke a
     await first.scrollIntoViewIfNeeded()
     await expect(page.getByText("1 人已读", { exact: true })).toBeVisible()
 
+    await page.getByRole("button", { name: "群信息", exact: true }).click()
     await page.locator("summary").filter({ hasText: "群成员" }).click()
     const bobRow = page
       .getByRole("listitem")
@@ -109,6 +111,7 @@ test("friends can form a private group, acknowledge messages, reply and revoke a
     await expect(reply.getByText("引用消息不可见")).toBeVisible()
     await expect(charlie.getByText("阶段一", { exact: true })).toHaveCount(0)
 
+    await bob.getByRole("button", { name: "群信息", exact: true }).click()
     await bob.locator("summary").filter({ hasText: "群成员" }).click()
     await bob.getByRole("button", { name: `移除 ${charlieName}` }).click()
     await expect(charlie.getByRole("heading", { name: groupName })).toHaveCount(

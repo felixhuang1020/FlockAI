@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { buildContext, modelResolver } from "./index"
+import { createToolRegistry, defineTool } from "@flockai/tools"
+import { z } from "zod"
+import { MockLanguageModelV4 } from "ai/test"
+import { buildContext, executeAgent, modelResolver } from "./index"
 
 test("context uses newest contiguous rows and treats other authors' text as user content", () => {
   const rows = [
@@ -15,6 +18,151 @@ test("context uses newest contiguous rows and treats other authors' text as user
     buildContext([{ text: "界".repeat(100), own: true }], 256),
   ).toThrow("BUDGET_EXCEEDED")
   expect(() => buildContext([], 256)).toThrow("ACCESS_REVOKED")
+})
+
+test("group context attributes other speakers and keeps own Agent replies as assistant", () => {
+  const context = buildContext(
+    [
+      { text: "hello", own: false, assistant: false, senderName: "Bob" },
+      { text: "prior agent", own: false, assistant: true, senderName: "Bot" },
+      { text: "mine", own: true, assistant: false, senderName: "Alice" },
+    ],
+    2000,
+  )
+  expect(context).toEqual([
+    { role: "user", content: "Group member Bob: hello" },
+    { role: "assistant", content: "prior agent" },
+    { role: "user", content: "mine" },
+  ])
+})
+
+test("generic registry tools execute through hooks and refuse denied startTool", async () => {
+  const writeTool = defineTool({
+    name: "draft_action",
+    label: "草稿动作",
+    description: "Test side-effect tool",
+    risk: "side-effect",
+    timeoutMs: 500,
+    idempotent: false,
+    inputSchema: z.strictObject({ body: z.string() }),
+    outputSchema: z.strictObject({ ok: z.boolean() }),
+    execute: () => ({ ok: true }),
+  })
+  const registry = createToolRegistry([writeTool])
+  const usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 4, text: 4, reasoning: 0 },
+  }
+  const model = new MockLanguageModelV4({
+    doStream: [
+      {
+        stream: new ReadableStream({
+          start(s) {
+            s.enqueue({
+              type: "tool-call",
+              toolCallId: "call-1",
+              toolName: "draft_action",
+              input: '{"body":"draft"}',
+            })
+            s.enqueue({
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: undefined },
+              usage,
+            })
+            s.close()
+          },
+        }),
+      },
+      {
+        stream: new ReadableStream({
+          start(s) {
+            s.enqueue({ type: "text-start", id: "t" })
+            s.enqueue({ type: "text-delta", id: "t", delta: "已完成草稿" })
+            s.enqueue({ type: "text-end", id: "t" })
+            s.enqueue({
+              type: "finish",
+              finishReason: { unified: "stop", raw: undefined },
+              usage,
+            })
+            s.close()
+          },
+        }),
+      },
+    ],
+  })
+  const limits = {
+    contextBytes: 8000,
+    outputTokens: 1024,
+    totalTokens: 32000,
+    steps: 4,
+    toolCalls: 4,
+    timeoutMs: 5000,
+    dailyTokens: 256000,
+    concurrency: 2,
+  }
+  const calls: string[] = []
+  const output = await executeAgent({
+    model,
+    instructions: "Help",
+    history: [{ text: "go", own: true }],
+    allowedTools: ["draft_action"],
+    limits,
+    signal: new AbortController().signal,
+    registry,
+    group: true,
+    hooks: {
+      check: async () => true,
+      snapshot: async () => true,
+      startTool: async (name, id) => {
+        calls.push(`${name}:${id}`)
+        return "audit-1"
+      },
+      finishTool: async (id, ok) => {
+        calls.push(`${id}:${ok}`)
+        return true
+      },
+    },
+  })
+  expect(output).toBe("已完成草稿")
+  expect(calls).toEqual(["draft_action:call-1", "audit-1:true"])
+
+  const deniedModel = new MockLanguageModelV4({
+    doStream: {
+      stream: new ReadableStream({
+        start(s) {
+          s.enqueue({
+            type: "tool-call",
+            toolCallId: "call-denied",
+            toolName: "draft_action",
+            input: '{"body":"draft"}',
+          })
+          s.enqueue({
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: undefined },
+            usage,
+          })
+          s.close()
+        },
+      }),
+    },
+  })
+  await expect(
+    executeAgent({
+      model: deniedModel,
+      instructions: "Help",
+      history: [{ text: "go", own: true }],
+      allowedTools: ["draft_action"],
+      limits,
+      signal: new AbortController().signal,
+      registry,
+      hooks: {
+        check: async () => true,
+        snapshot: async () => true,
+        startTool: async () => undefined,
+        finishTool: async () => true,
+      },
+    }),
+  ).rejects.toMatchObject({ code: "ACCESS_REVOKED" })
 })
 
 test("OpenAI and Anthropic resolve with local configuration and reject missing keys without network I/O", () => {

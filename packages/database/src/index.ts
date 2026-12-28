@@ -38,7 +38,10 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
             and to_regclass('flockai.conversation_members') is not null
             and to_regclass('flockai.messages') is not null
             and to_regclass('flockai.outbox_events') is not null
-            and to_regclass('flockai.friendships') is not null as migrated`,
+            and to_regclass('flockai.friendships') is not null
+            and exists (select 1 from pg_attribute where attrelid = to_regclass('flockai.actors') and attname = 'agent_id' and not attisdropped)
+            and exists (select 1 from pg_attribute where attrelid = to_regclass('flockai.agent_runs') and attname = 'result_message_id' and not attisdropped)
+            and to_regclass('flockai.message_mentions') is not null as migrated`,
         )
         .then(([row]) => {
           if (!row?.migrated) {
@@ -56,6 +59,7 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
   }
 }
 
+export { createAgentChatView, createAgentDirectory } from "./agent-chat"
 export { type AgentRunStore, createAgentRunStore } from "./agent-runs"
 export {
   listFriendRows,
@@ -71,6 +75,7 @@ export {
   updateReadCursor,
 } from "./groups"
 export {
+  chatRunTriggerVisible,
   insertDirect,
   insertMessage,
   isConversationMember,
@@ -78,6 +83,7 @@ export {
   listMessageRows,
   type MessageRow,
   markEventDelivered,
+  mentionIdsByMessage,
   readConversationRow,
   readMessage,
   readOutboxBatch,

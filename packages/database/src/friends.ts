@@ -71,7 +71,7 @@ export async function requestFriend(
     const [target] = await tx
       .select({ id: actors.id })
       .from(actors)
-      .where(eq(actors.id, other))
+      .where(and(eq(actors.id, other), eq(actors.type, "human")))
     if (!target) return null
     const [fresh] = await tx
       .insert(friendships)

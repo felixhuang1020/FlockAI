@@ -10,15 +10,17 @@ export async function ensureHumanActor(db: Database, userId: string) {
       .where(eq(actors.userId, userId))
 
   const [existing] = await findActor()
-  if (existing) return existing
+  if (existing?.type === "human")
+    return { id: existing.id, type: "human" as const }
 
   await db
     .insert(actors)
     .values({ userId })
     .onConflictDoNothing({ target: actors.userId })
   const [actor] = await findActor()
-  if (!actor) throw new Error("Human actor could not be resolved")
-  return actor
+  if (actor?.type !== "human")
+    throw new Error("Human actor could not be resolved")
+  return { id: actor.id, type: "human" as const }
 }
 
 export async function updateDisplayName(

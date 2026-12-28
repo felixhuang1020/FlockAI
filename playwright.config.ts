@@ -6,6 +6,9 @@ const apiOrigin = "http://127.0.0.1:3301"
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // Agent E2E tests run in-process workers with distinct mock models over a shared
+  // PostgreSQL outbox, so files must not execute workers concurrently.
+  workers: 1,
   use: { ...devices["Desktop Chrome"], baseURL: webOrigin },
   webServer: [
     {
@@ -19,6 +22,9 @@ export default defineConfig({
         BETTER_AUTH_SECRET:
           "isolated-playwright-secret-only-never-use-in-production",
         NODE_ENV: "test",
+        AGENT_MODELS: '[{"provider":"mock","model":"local"}]',
+        AUTH_SIGN_UP_LIMIT: "200",
+        AUTH_SIGN_IN_LIMIT: "200",
       },
     },
     {

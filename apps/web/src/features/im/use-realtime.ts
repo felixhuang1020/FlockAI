@@ -6,6 +6,7 @@ import {
 } from "@flockai/sdk"
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
+import { agentRunsKey, applyAgentEvent } from "./agent-runs"
 import { useChatState } from "./chat-state"
 import {
   catchUp,
@@ -92,6 +93,9 @@ export function useRealtime(selected: string | null, actorId: string) {
             ) {
               cache.removeQueries({ queryKey: key })
             }
+            void cache.invalidateQueries({
+              queryKey: agentRunsKey(frame.conversationId),
+            })
             void synchronize(frame.conversationId)
           }
           if (
@@ -102,6 +106,7 @@ export function useRealtime(selected: string | null, actorId: string) {
             useChatState.getState().revoke(selected)
             cache.removeQueries({ queryKey: historyKey(selected) })
             cache.removeQueries({ queryKey: detailKey(selected) })
+            cache.removeQueries({ queryKey: agentRunsKey(selected) })
             void cache.invalidateQueries({ queryKey: listKey })
             setError("无法订阅此会话")
           }
@@ -110,11 +115,22 @@ export function useRealtime(selected: string | null, actorId: string) {
           seen.add(event.eventId)
           const oldest = seen.values().next().value
           if (seen.size > 512 && oldest) seen.delete(oldest)
+          if (
+            event.type === "agent.run.updated" ||
+            event.type === "agent.run.delta" ||
+            event.type === "agent.run.refresh"
+          ) {
+            if (event.conversationId === selected) applyAgentEvent(cache, event)
+            return
+          }
           void cache.invalidateQueries({ queryKey: listKey })
           if (event.type === "member.revoked") {
             useChatState.getState().revoke(event.conversationId)
             cache.removeQueries({ queryKey: historyKey(event.conversationId) })
             cache.removeQueries({ queryKey: detailKey(event.conversationId) })
+            cache.removeQueries({
+              queryKey: agentRunsKey(event.conversationId),
+            })
             return
           }
           if (

@@ -1,23 +1,208 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --brand-500: #087c45;
+  --brand-600: #066a3b;
+  --brand-700: #066a3b;
+  --brand-800: #0a4f2f;
+  --brand-50: #eef8f2;
+  --brand-100: #ddf3e5;
+  --brand-200: #c3e6d0;
+
+  --bg-canvas: #fafbfa;
+  --bg-card: #ffffff;
+  --bg-inset: #f6f8f5;
+  --bg-subtle: #eef2ef;
+  --border-main: #dde6e0;
+  --border-subtle: #eef2ef;
+  --border-field: #d5e0d8;
+  --text-primary: #182b23;
+  --text-secondary: #56665c;
+  --text-muted: #5c6d63;
+  --text-tertiary: #9aaba0;
+
+  --action-secondary: #eef2ef;
+  --action-tonal: #ddf3e5;
+  --action-tonal-text: #066a3b;
+
+  --bubble-mine-bg: #c3e6d0;
+  --bubble-mine-ink: #182b23;
+  --bubble-peer-bg: #ffffff;
+  --bubble-peer-ink: #182b23;
+  --date-pill-bg: #e9efeb;
+  --date-pill-ink: #607268;
+
+  --pane-bg: rgba(255, 255, 255, 0.82);
+  --pane-border: rgba(255, 255, 255, 0.85);
+  --pane-shadow:
+    0 0 0 1px rgba(40, 71, 53, 0.05), 0 2px 6px rgba(40, 71, 53, 0.03),
+    0 18px 40px -24px rgba(40, 71, 53, 0.18);
+  --bar-bg: rgba(255, 255, 255, 0.88);
+  --bar-shadow:
+    0 0 0 0.5px rgba(40, 71, 53, 0.08), 0 1px 2px rgba(40, 71, 53, 0.04),
+    0 10px 28px -14px rgba(40, 71, 53, 0.18);
+  --popover-bg: rgba(255, 255, 255, 0.96);
+  --wallpaper: linear-gradient(
+    to top right,
+    rgba(8, 124, 69, 0.055) 0%,
+    rgba(255, 255, 255, 0.4) 52%,
+    rgba(255, 255, 255, 0.7) 100%
+  );
+  --app-atmosphere:
+    radial-gradient(ellipse at 8% 92%, #e8f3ec 0, transparent 52%),
+    radial-gradient(ellipse at 92% 8%, #eff8f2 0, transparent 46%), #fafbfa;
+  --scrim: rgba(24, 43, 35, 0.32);
+  --scrollbar: #d6e2da;
+}
+
+.dark {
+  --brand-500: #2ab673;
+  --brand-600: #1f9a5f;
+  --brand-700: #56b283;
+  --brand-800: #95d0ad;
+  --brand-50: #162a1f;
+  --brand-100: #1c3527;
+  --brand-200: #29523a;
+
+  --bg-canvas: #101713;
+  --bg-card: #18221c;
+  --bg-inset: #141d18;
+  --bg-subtle: #1e2b23;
+  --border-main: #27362d;
+  --border-subtle: #223027;
+  --border-field: #31443a;
+  --text-primary: #ecf4ee;
+  --text-secondary: #a4b8ac;
+  --text-muted: #8ea396;
+  --text-tertiary: #6e8276;
+
+  --action-secondary: #1e2b23;
+  --action-tonal: #1e3a2a;
+  --action-tonal-text: #8fd7ab;
+
+  --bubble-mine-bg: #205e3e;
+  --bubble-mine-ink: #f0fbf4;
+  --bubble-peer-bg: #1b2720;
+  --bubble-peer-ink: #eaf3ed;
+  --date-pill-bg: #1e2b23;
+  --date-pill-ink: #a4b8ac;
+
+  --pane-bg: rgba(24, 34, 28, 0.88);
+  --pane-border: rgba(255, 255, 255, 0.06);
+  --pane-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.25), 0 18px 40px -24px rgba(0, 0, 0, 0.55);
+  --bar-bg: rgba(28, 39, 32, 0.92);
+  --bar-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 10px 28px -14px rgba(0, 0, 0, 0.5);
+  --popover-bg: rgba(29, 41, 33, 0.98);
+  --wallpaper: linear-gradient(
+    to top right,
+    rgba(42, 182, 115, 0.06) 0%,
+    rgba(16, 23, 19, 0.2) 60%
+  );
+  --app-atmosphere:
+    radial-gradient(
+      ellipse at 8% 92%,
+      rgba(32, 94, 62, 0.22) 0,
+      transparent 52%
+    ),
+    #0d1410;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --scrollbar: #2d3f34;
+}
+
 @theme inline {
-  --color-background: #f3f5ef;
-  --color-foreground: #172721;
-  --color-card: #ffffff;
-  --color-border: #d1dbd3;
-  --color-input: #c1cdc5;
-  --color-muted-foreground: #4d5e56;
-  --color-primary: #235341;
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --color-card: var(--bg-card);
+  --color-border: var(--border-main);
+  --color-input: var(--border-field);
+  --color-muted-foreground: var(--text-secondary);
+  --color-primary: var(--brand-500);
   --color-primary-foreground: #ffffff;
-  --color-secondary: #e5ede6;
-  --color-secondary-foreground: #254636;
-  --color-accent: #edf2ec;
-  --color-accent-foreground: #254636;
-  --color-ring: #33735e;
-  --color-destructive: #a52d23;
+  --color-secondary: var(--action-secondary);
+  --color-secondary-foreground: var(--text-primary);
+  --color-accent: var(--action-tonal);
+  --color-accent-foreground: var(--action-tonal-text);
+  --color-ring: var(--brand-500);
+  --color-destructive: #c93434;
+
+  --color-ink: var(--text-primary);
+  --color-subtle: var(--text-muted);
+  --color-quiet: var(--text-tertiary);
+  --color-mint: var(--brand-50);
+  --color-mint-soft: var(--brand-100);
+  --color-mint-strong: var(--brand-200);
+  --color-brand-text: var(--brand-700);
+  --color-surface: var(--bg-card);
+  --color-inset: var(--bg-inset);
+  --color-fill-soft: var(--bg-subtle);
+  --color-line-soft: var(--border-subtle);
+  --color-bubble-mine: var(--bubble-mine-bg);
+  --color-bubble-mine-ink: var(--bubble-mine-ink);
+  --color-bubble-peer: var(--bubble-peer-bg);
+  --color-bubble-peer-ink: var(--bubble-peer-ink);
+  --color-date-pill: var(--date-pill-bg);
+  --color-date-ink: var(--date-pill-ink);
+
+  --shadow-pane: var(--pane-shadow);
+  --shadow-bar: var(--bar-shadow);
 }
 
 body {
-  background: var(--color-background);
-  color: var(--color-foreground);
+  background: var(--app-atmosphere);
+  color: var(--text-primary);
+  font-family:
+    "Lato", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+.glass-pane {
+  background: var(--pane-bg);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  border: 1px solid var(--pane-border);
+  box-shadow: var(--pane-shadow);
+}
+
+.glass-bar {
+  background: var(--bar-bg);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow: var(--bar-shadow);
+}
+
+.popover-surface {
+  background: var(--popover-bg);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  border: 1px solid var(--pane-border);
+  box-shadow: var(--bar-shadow);
+}
+
+.primary-lift {
+  background: linear-gradient(180deg, #0b8249 0%, #087c45 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(6, 72, 42, 0.24),
+    0 4px 12px -4px rgba(8, 124, 69, 0.4);
+}
+
+.primary-lift:hover {
+  background: linear-gradient(180deg, #087c45 0%, #066a3b 100%);
+}
+
+details > summary {
+  list-style: none;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
 }

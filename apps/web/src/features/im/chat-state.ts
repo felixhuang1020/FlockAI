@@ -5,13 +5,16 @@ export type LocalMessage = {
   clientMessageId: string
   text: string
   replyToMessageId?: string
+  mentionActorIds?: string[]
   state: "sending" | "failed" | "confirmed"
 }
 
 type ChatState = {
   selected: string | null
+  view: "chat" | "contacts"
   drafts: Record<string, string>
   pending: Record<string, LocalMessage[]>
+  setView: (view: "chat" | "contacts") => void
   select: (id: string | null) => void
   revoke: (id: string) => void
   setDraft: (id: string, text: string) => void
@@ -21,9 +24,11 @@ type ChatState = {
 
 export const useChatState = create<ChatState>((set) => ({
   selected: null,
+  view: "chat",
   drafts: {},
   pending: {},
-  select: (selected) => set({ selected }),
+  setView: (view) => set({ view }),
+  select: (selected) => set({ selected, view: "chat" }),
   revoke: (id) =>
     set((store) => {
       const drafts = { ...store.drafts }

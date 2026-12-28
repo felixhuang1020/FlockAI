@@ -1,6 +1,8 @@
 import { afterAll, expect, test } from "bun:test"
 import { createAuth } from "@flockai/auth"
 import {
+  createAgentChatView,
+  createAgentDirectory,
   createAgentRunStore,
   ensureHumanActor,
   openDatabase,
@@ -435,3 +437,140 @@ test("the configured step cap stops a tool loop even when the model asks to cont
     await job.close()
   }
 }, 15_000)
+
+async function privateAgent() {
+  const [owner, outsider] = await Promise.all([
+    user("M5 owner"),
+    user("M5 outsider"),
+  ])
+  const directory = createAgentDirectory(db)
+  const agent = await directory.create(owner.userId, {
+    name: "M5 fixture",
+    instructions: "Use only this conversation.",
+    model: mock,
+    avatar: "leaf",
+    textStats: false,
+  })
+  if (!agent) throw new Error("Missing agent fixture")
+  const [first, second] = await Promise.all([
+    im.startDirect(owner.actorId, agent.actorId),
+    im.startDirect(owner.actorId, agent.actorId),
+  ])
+  if (!first || first.id !== second?.id)
+    throw new Error("Agent conversation was not canonical")
+  return {
+    owner,
+    outsider,
+    agent,
+    directory,
+    chatId: first.id,
+    views: createAgentChatView(db),
+  }
+}
+
+test("M5 persists one trigger and one authorized Agent reply across repeated sends and finishes", async () => {
+  const { owner, outsider, agent, chatId, views } = await privateAgent()
+  expect(await im.startDirect(outsider.actorId, agent.actorId)).toBeNull()
+  expect(await im.requestFriend(owner.actorId, agent.actorId)).toBeNull()
+  expect(
+    await im.startGroup(owner.actorId, "No agent groups", [agent.actorId]),
+  ).toBeNull()
+  const input = {
+    clientMessageId: crypto.randomUUID(),
+    text: "First private trigger",
+  }
+  const [first, second] = await Promise.all([
+    im.send(chatId, owner.actorId, input),
+    im.send(chatId, owner.actorId, input),
+  ])
+  if (first.status !== "ok" || second.status !== "ok")
+    throw new Error("Failed to send M5 trigger")
+  expect(first.message.id).toBe(second.message.id)
+  const [run] = await views.list(owner.actorId, chatId)
+  if (!run) throw new Error("Missing M5 run")
+  expect((await views.list(owner.actorId, chatId)).length).toBe(1)
+  expect(await views.get(outsider.actorId, run.id)).toBeUndefined()
+  const claimed = await store.claim(run.id, 5000, limits)
+  if (claimed.status !== "claimed") throw new Error("Missing lease")
+  const writes = await Promise.all([
+    store.finish(claimed.claim, { output: "One final reply" }),
+    store.finish(claimed.claim, { output: "One final reply" }),
+  ])
+  expect(writes.sort()).toEqual([false, true])
+  const history = await im.history(chatId, owner.actorId, {}, 40)
+  expect(history?.items.map((item) => [item.seq, item.senderActorId])).toEqual([
+    ["1", owner.actorId],
+    ["2", agent.actorId],
+  ])
+  expect((await views.get(owner.actorId, run.id))?.resultMessageId).toBe(
+    history?.items[1]?.id ?? "missing",
+  )
+  expect((await views.list(owner.actorId, chatId)).length).toBe(1)
+  const nextId = await message(chatId, owner.actorId, "Follow up")
+  const next = (await views.list(owner.actorId, chatId)).find(
+    ({ triggerMessageId }) => triggerMessageId === nextId,
+  )
+  if (!next) throw new Error("No second run")
+  const continuation = await store.claim(next.id, 5000, limits)
+  if (continuation.status !== "claimed")
+    throw new Error("No continuation lease")
+  expect(await store.context(continuation.claim)).toEqual([
+    { own: true, assistant: false, text: input.text },
+    { own: false, assistant: true, text: "One final reply" },
+    { own: true, assistant: false, text: "Follow up" },
+  ])
+  await store.cancel(next.id, owner.actorId)
+})
+
+test("M5 rollback preserves the trigger boundary, and archiving wins over an unfinished response", async () => {
+  const { owner, agent, directory, chatId, views } = await privateAgent()
+  await sql`create or replace function flockai.reject_m5_fixture() returns trigger language plpgsql as $$ begin if coalesce(new.configuration->>'instructions', (new.configuration #>> '{}')::jsonb->>'instructions') = 'Break this enqueue' then raise exception 'Test Agent insert failure'; end if; return new; end $$`
+  await sql`create trigger reject_m5_fixture before insert on flockai.agent_runs for each row execute function flockai.reject_m5_fixture()`
+  try {
+    await directory.update(owner.userId, agent.id, {
+      name: agent.name,
+      avatar: agent.avatar,
+      model: mock,
+      textStats: false,
+      instructions: "Break this enqueue",
+    })
+    await expect(
+      im.send(chatId, owner.actorId, {
+        clientMessageId: crypto.randomUUID(),
+        text: "Must roll back",
+      }),
+    ).rejects.toThrow()
+    expect((await im.history(chatId, owner.actorId, {}, 40))?.items).toEqual([])
+    expect(await views.list(owner.actorId, chatId)).toEqual([])
+  } finally {
+    await sql`drop trigger reject_m5_fixture on flockai.agent_runs`
+    await sql`drop function flockai.reject_m5_fixture()`
+  }
+  await directory.update(owner.userId, agent.id, {
+    name: agent.name,
+    avatar: agent.avatar,
+    model: mock,
+    textStats: false,
+    instructions: "Resume",
+  })
+  await message(chatId, owner.actorId, "Keep this message")
+  const [run] = await views.list(owner.actorId, chatId)
+  if (!run) throw new Error("No archived-test run")
+  const claimed = await store.claim(run.id, 5000, limits)
+  if (claimed.status !== "claimed") throw new Error("No archive-test lease")
+  expect(await directory.archive(owner.userId, agent.id)).toBe(true)
+  await store.finish(claimed.claim, { output: "Forbidden late reply" })
+  expect((await views.get(owner.actorId, run.id))?.error).toBe("ACCESS_REVOKED")
+  const history = await im.history(chatId, owner.actorId, {}, 40)
+  expect(history?.items.map(({ parts }) => parts[0].text)).toEqual([
+    "Keep this message",
+  ])
+  expect(
+    (
+      await im.send(chatId, owner.actorId, {
+        clientMessageId: crypto.randomUUID(),
+        text: "Blocked",
+      })
+    ).status,
+  ).toBe("agent-archived")
+})
