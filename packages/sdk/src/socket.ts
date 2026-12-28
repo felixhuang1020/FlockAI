@@ -75,6 +75,12 @@ export function connectIm(
       }
       lastResponse = Date.now()
       if (frame.data.type === "ready") {
+        socket.send(
+          JSON.stringify({
+            type: "hello",
+            capabilities: ["group-im"],
+          } satisfies SocketInput),
+        )
         backoff = 0
         onStatus("online")
       }

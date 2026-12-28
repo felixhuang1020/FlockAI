@@ -12,6 +12,7 @@
     "@flockai/im": "workspace:*",
     "@flockai/protocol": "workspace:*",
     "@hono/bun": "1.0.3",
-    "hono": "5.0.6"
+    "hono": "5.0.6",
+    "zod": "4.6.7"
   }
 }

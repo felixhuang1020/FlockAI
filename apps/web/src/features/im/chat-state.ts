@@ -4,6 +4,7 @@ import { create } from "zustand"
 export type LocalMessage = {
   clientMessageId: string
   text: string
+  replyToMessageId?: string
   state: "sending" | "failed" | "confirmed"
 }
 
@@ -12,6 +13,7 @@ type ChatState = {
   drafts: Record<string, string>
   pending: Record<string, LocalMessage[]>
   select: (id: string | null) => void
+  revoke: (id: string) => void
   setDraft: (id: string, text: string) => void
   saveLocal: (id: string, message: LocalMessage) => void
   acknowledge: (id: string, messages: Message[], actorId: string) => void
@@ -22,6 +24,18 @@ export const useChatState = create<ChatState>((set) => ({
   drafts: {},
   pending: {},
   select: (selected) => set({ selected }),
+  revoke: (id) =>
+    set((store) => {
+      const drafts = { ...store.drafts }
+      const pending = { ...store.pending }
+      delete drafts[id]
+      delete pending[id]
+      return {
+        drafts,
+        pending,
+        selected: store.selected === id ? null : store.selected,
+      }
+    }),
   setDraft: (id, text) =>
     set((store) => ({ drafts: { ...store.drafts, [id]: text } })),
   saveLocal: (id, message) =>

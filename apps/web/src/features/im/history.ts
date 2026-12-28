@@ -5,6 +5,7 @@ export { compareSeq, type History, mergeHistory } from "@flockai/sdk"
 import { type QueryClient, queryOptions } from "@tanstack/react-query"
 
 export const listKey = ["im", "conversations"] as const
+export const detailKey = (id: string) => ["im", "detail", id] as const
 export const historyKey = (id: string) => ["im", "history", id] as const
 
 export function historyOptions(id: string) {
@@ -15,7 +16,8 @@ export function historyOptions(id: string) {
       return {
         items: page.items,
         hasOlder: page.hasMore,
-        coveredThrough: page.items.at(-1)?.seq ?? "0",
+        coveredThrough: page.items.at(-1)?.seq ?? page.visibleAfterSeq ?? "0",
+        membershipVersion: page.membershipVersion ?? 1,
       }
     },
     staleTime: Infinity,
@@ -33,6 +35,14 @@ export async function catchUp(
     signal.throwIfAborted()
     const page = await messageHistory(id, { afterSeq: cursor }, signal)
     signal.throwIfAborted()
+    if ((page.membershipVersion ?? 1) !== current.membershipVersion) {
+      await client.invalidateQueries({
+        queryKey: historyKey(id),
+        refetchType: "none",
+      })
+      await client.fetchQuery(historyOptions(id))
+      return
+    }
     client.setQueryData<History>(historyKey(id), (snapshot) =>
       snapshot ? mergeHistory(snapshot, page.items) : undefined,
     )

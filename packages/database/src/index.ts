@@ -37,7 +37,8 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
             and to_regclass('flockai.conversations') is not null
             and to_regclass('flockai.conversation_members') is not null
             and to_regclass('flockai.messages') is not null
-            and to_regclass('flockai.outbox_events') is not null as migrated`,
+            and to_regclass('flockai.outbox_events') is not null
+            and to_regclass('flockai.friendships') is not null as migrated`,
         )
         .then(([row]) => {
           if (!row?.migrated) {
@@ -56,12 +57,28 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
 }
 
 export {
+  listFriendRows,
+  requestFriend,
+  respondToFriend,
+  searchContacts,
+} from "./friends"
+export {
+  changeGroupMember,
+  createGroup,
+  listActiveMembers,
+  lockConversation,
+  updateReadCursor,
+} from "./groups"
+export {
   insertDirect,
   insertMessage,
   isConversationMember,
-  listDirectRows,
+  listConversationRows,
   listMessageRows,
   type MessageRow,
   markEventDelivered,
+  readConversationRow,
+  readMessage,
   readOutboxBatch,
+  visibleReply,
 } from "./im"

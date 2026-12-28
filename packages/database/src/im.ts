@@ -3,13 +3,16 @@ import {
   asc,
   desc,
   eq,
-  exists,
   gt,
   isNull,
   lt,
+  or,
   type SQL,
   sql,
 } from "drizzle-orm"
+import { alias } from "drizzle-orm/pg-core"
+import { actorPair } from "./friends"
+import { getMembership, lockConversation } from "./groups"
 import type { Database } from "./index"
 import {
   actors,
@@ -22,41 +25,76 @@ import {
 
 type QueryDb = Pick<Database, "select">
 export type MessageRow = typeof messages.$inferSelect
+const referenced = alias(messages, "referenced")
+type Reply = { id: string; text: string } | null
 
-function directRows(db: QueryDb, actorId: string, filter?: SQL) {
-  const peerId = sql<string>`case
-    when ${conversations.participantLowId} = ${actorId} then ${conversations.participantHighId}
-    else ${conversations.participantLowId} end`
+export function conversationRows(db: QueryDb, actorId: string, filter?: SQL) {
+  const peerId = sql<string>`case when ${conversations.participantLowId} = ${actorId}
+    then ${conversations.participantHighId} else ${conversations.participantLowId} end`
+  const unread = alias(messages, "unread_message")
 
   return db
     .select({
       id: conversations.id,
       type: conversations.type,
+      title: conversations.title,
       peerActorId: actors.id,
       peerName: users.name,
+      lastActivityAt: conversations.lastActivityAt,
+      unreadCount: sql<number>`(select count(*)::int from ${messages} as ${sql.identifier("unread_message")}
+      where ${unread.conversationId} = ${conversations.id}
+      and ${unread.seq} > ${conversationMembers.lastReadSeq}
+      and ${unread.senderActorId} <> ${actorId})`,
     })
     .from(conversationMembers)
     .innerJoin(
       conversations,
       eq(conversationMembers.conversationId, conversations.id),
     )
-    .innerJoin(actors, eq(actors.id, peerId))
-    .innerJoin(users, eq(actors.userId, users.id))
-    .where(and(eq(conversationMembers.actorId, actorId), filter))
+    .leftJoin(actors, eq(actors.id, peerId))
+    .leftJoin(users, eq(actors.userId, users.id))
+    .where(
+      and(
+        eq(conversationMembers.actorId, actorId),
+        isNull(conversationMembers.removedAt),
+        filter,
+      ),
+    )
 }
 
-export function listDirectRows(
+export async function listConversationRows(
   db: Database,
   actorId: string,
   limit: number,
-  afterId?: string,
+  cursor?: {
+    id: string
+    activity?: Date
+  },
+  includeGroups = false,
 ) {
-  return directRows(
+  const activity =
+    cursor?.activity ??
+    (cursor
+      ? (
+          await conversationRows(db, actorId, eq(conversations.id, cursor.id))
+        )[0]?.lastActivityAt
+      : undefined)
+  const bound =
+    cursor && activity
+      ? or(
+          lt(conversations.lastActivityAt, activity),
+          and(
+            eq(conversations.lastActivityAt, activity),
+            lt(conversations.id, cursor.id),
+          ),
+        )
+      : undefined
+  return conversationRows(
     db,
     actorId,
-    afterId ? gt(conversations.id, afterId) : undefined,
+    and(bound, includeGroups ? undefined : eq(conversations.type, "direct")),
   )
-    .orderBy(asc(conversations.id))
+    .orderBy(desc(conversations.lastActivityAt), desc(conversations.id))
     .limit(limit)
 }
 
@@ -65,14 +103,13 @@ export async function insertDirect(
   actorId: string,
   peerId: string,
 ) {
-  const [low, high] = actorId < peerId ? [actorId, peerId] : [peerId, actorId]
+  const [low, high] = actorPair(actorId, peerId)
   return db.transaction(async (tx) => {
     const [peer] = await tx
       .select({ id: actors.id })
       .from(actors)
       .where(eq(actors.id, peerId))
     if (!peer) return null
-
     const [created] = await tx
       .insert(conversations)
       .values({ participantLowId: low, participantHighId: high })
@@ -83,7 +120,6 @@ export async function insertDirect(
         ],
       })
       .returning({ id: conversations.id })
-
     if (created) {
       await tx.insert(conversationMembers).values([
         { conversationId: created.id, actorId: low },
@@ -93,8 +129,7 @@ export async function insertDirect(
         .insert(outboxEvents)
         .values({ type: "conversation.created", conversationId: created.id })
     }
-
-    const [row] = await directRows(
+    const [row] = await conversationRows(
       tx,
       actorId,
       and(
@@ -109,25 +144,17 @@ export async function insertDirect(
 
 export async function isConversationMember(
   db: Database,
-  conversationId: string,
+  id: string,
   actorId: string,
 ) {
-  const [member] = await db
-    .select({ actorId: conversationMembers.actorId })
-    .from(conversationMembers)
-    .where(
-      and(
-        eq(conversationMembers.conversationId, conversationId),
-        eq(conversationMembers.actorId, actorId),
-      ),
-    )
-  return member !== undefined
+  return (await getMembership(db, id, actorId)) !== undefined
 }
 
 export function listMessageRows(
-  db: Database,
-  conversationId: string,
+  db: QueryDb,
+  id: string,
   limit: number,
+  visibleAfterSeq: bigint,
   cursor: {
     beforeSeq?: string
     afterSeq?: string
@@ -141,11 +168,61 @@ export function listMessageRows(
         ? lt(messages.seq, BigInt(beforeSeq))
         : undefined
   return db
-    .select()
+    .select({
+      message: messages,
+      reply: { id: referenced.id, text: referenced.text },
+    })
     .from(messages)
-    .where(and(eq(messages.conversationId, conversationId), bound))
+    .leftJoin(
+      referenced,
+      and(
+        eq(referenced.id, messages.replyToMessageId),
+        eq(referenced.conversationId, messages.conversationId),
+        gt(referenced.seq, visibleAfterSeq),
+      ),
+    )
+    .where(
+      and(
+        eq(messages.conversationId, id),
+        gt(messages.seq, visibleAfterSeq),
+        bound,
+      ),
+    )
     .orderBy(afterSeq !== undefined ? asc(messages.seq) : desc(messages.seq))
     .limit(limit)
+}
+
+export async function visibleReply(
+  db: QueryDb,
+  conversationId: string,
+  replyId: string,
+  boundary: bigint,
+): Promise<Reply> {
+  const [row] = await db
+    .select({ id: messages.id, text: messages.text })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.id, replyId),
+        gt(messages.seq, boundary),
+      ),
+    )
+  return row ?? null
+}
+
+export async function readMessage(
+  db: QueryDb,
+  conversationId: string,
+  id: string,
+) {
+  const [row] = await db
+    .select()
+    .from(messages)
+    .where(
+      and(eq(messages.conversationId, conversationId), eq(messages.id, id)),
+    )
+  return row
 }
 
 export async function insertMessage(
@@ -155,27 +232,17 @@ export async function insertMessage(
   input: {
     clientMessageId: string
     text: string
+    format?: "plain" | "markdown"
+    replyToMessageId?: string
   },
 ) {
   return db.transaction(async (tx) => {
-    // Serialize writes for this conversation, including retries of an existing id.
-    const membership = tx
-      .select({ actorId: conversationMembers.actorId })
-      .from(conversationMembers)
-      .where(
-        and(
-          eq(conversationMembers.conversationId, conversations.id),
-          eq(conversationMembers.actorId, actorId),
-        ),
-      )
-    const [conversation] = await tx
-      .select({ lastSeq: conversations.lastSeq })
-      .from(conversations)
-      .where(and(eq(conversations.id, conversationId), exists(membership)))
-      .for("update")
+    const access = await lockConversation(tx, conversationId, actorId, "update")
+    if (!access) return { status: "missing" } as const
 
-    if (!conversation) return { status: "missing" } as const
-
+    const format = input.format ?? "plain"
+    const replyId = input.replyToMessageId ?? null
+    const boundary = access.membership.visibleAfterSeq
     const [existing] = await tx
       .select()
       .from(messages)
@@ -186,16 +253,26 @@ export async function insertMessage(
           eq(messages.clientMessageId, input.clientMessageId),
         ),
       )
-    if (existing) {
-      return existing.text === input.text
-        ? ({ status: "ok", row: existing } as const)
-        : ({ status: "conflict" } as const)
+    if (existing && existing.seq <= boundary)
+      return { status: "missing" } as const
+    if (
+      existing &&
+      (existing.text !== input.text ||
+        existing.format !== format ||
+        existing.replyToMessageId !== replyId)
+    ) {
+      return { status: "conflict" } as const
     }
+    const reply = replyId
+      ? await visibleReply(tx, conversationId, replyId, boundary)
+      : null
+    if (existing) return { status: "ok", row: existing, reply } as const
+    if (replyId && !reply) return { status: "invalid-reply" } as const
 
-    const seq = conversation.lastSeq + 1n
+    const seq = access.conversation.lastSeq + 1n
     await tx
       .update(conversations)
-      .set({ lastSeq: seq })
+      .set({ lastSeq: seq, lastActivityAt: sql`clock_timestamp()` })
       .where(eq(conversations.id, conversationId))
     const [row] = await tx
       .insert(messages)
@@ -203,34 +280,35 @@ export async function insertMessage(
         conversationId,
         senderActorId: actorId,
         seq,
-        ...input,
+        clientMessageId: input.clientMessageId,
+        text: input.text,
+        format,
+        replyToMessageId: replyId,
       })
       .returning()
     if (!row) throw new Error("Message insert returned no row")
-
     await tx
       .insert(outboxEvents)
       .values({ type: "message.created", conversationId, messageId: row.id })
-    return { status: "ok", row } as const
+    return { status: "ok", row, reply } as const
   })
 }
 
-export async function readOutboxBatch(db: Database, limit: number) {
-  const rows = await db
+export function readOutboxBatch(db: Database, limit: number) {
+  return db
     .select({
       event: outboxEvents,
       message: messages,
       memberIds: sql<string[]>`array(select ${conversationMembers.actorId}
       from ${conversationMembers}
-      where ${conversationMembers.conversationId} = ${outboxEvents.conversationId})`,
+      where ${conversationMembers.conversationId} = ${outboxEvents.conversationId}
+      and ${conversationMembers.removedAt} is null)`,
     })
     .from(outboxEvents)
     .leftJoin(messages, eq(messages.id, outboxEvents.messageId))
     .where(isNull(outboxEvents.deliveredAt))
     .orderBy(asc(outboxEvents.occurredAt), asc(outboxEvents.id))
     .limit(limit)
-
-  return rows
 }
 
 export async function markEventDelivered(db: Database, id: string) {
@@ -238,4 +316,13 @@ export async function markEventDelivered(db: Database, id: string) {
     .update(outboxEvents)
     .set({ deliveredAt: sql`now()` })
     .where(eq(outboxEvents.id, id))
+}
+
+export async function readConversationRow(
+  db: QueryDb,
+  id: string,
+  actorId: string,
+) {
+  const [row] = await conversationRows(db, actorId, eq(conversations.id, id))
+  return row
 }

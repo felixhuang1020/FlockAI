@@ -24,6 +24,7 @@ type Connection = SocketIdentity & {
   ws: WSContext
   conversationId?: string
   revision: number
+  groupIm: boolean
   frames: number
   windowEnd: number
 }
@@ -122,6 +123,7 @@ export function createRealtime({
           ...identity,
           ws,
           revision: 0,
+          groupIm: false,
           frames: 0,
           windowEnd: Date.now() + 10_000,
         }
@@ -157,6 +159,10 @@ export function createRealtime({
           return
         }
         const frame = parsed.data
+        if (frame.type === "hello") {
+          active.groupIm = true
+          return
+        }
         if (frame.type === "ping") {
           if (await validate(active)) emit(active, { type: "pong" })
           return
@@ -166,22 +172,27 @@ export function createRealtime({
         active.conversationId = undefined
         if (frame.type === "unsubscribe") return
         if (!(await validate(active))) return
-        const allowed = await im.isMember(frame.conversationId, active.actorId)
-        if (revision !== active.revision) return
-        if (!allowed) {
+        const allowed = await im.subscribe(
+          frame.conversationId,
+          active.actorId,
+          (membershipVersion) => {
+            if (revision !== active.revision) return
+            active.conversationId = frame.conversationId
+            emit(active, {
+              type: "subscribed",
+              conversationId: frame.conversationId,
+              requestId: frame.requestId,
+              membershipVersion,
+            })
+          },
+        )
+        if (!allowed && revision === active.revision) {
           emit(active, {
             type: "error",
             code: "CONVERSATION_NOT_FOUND",
             requestId: frame.requestId,
           })
-          return
         }
-        active.conversationId = frame.conversationId
-        emit(active, {
-          type: "subscribed",
-          conversationId: frame.conversationId,
-          requestId: frame.requestId,
-        })
       },
 
       onClose() {
@@ -205,12 +216,24 @@ export function createRealtime({
       await Promise.all(
         recipients.map(async (connection) => {
           if (!(await validate(connection))) return
-          const frame: ImEvent =
-            event.type === "message.created" &&
-            connection.conversationId !== event.conversationId
-              ? { ...event, type: "conversation.changed", payload: {} }
-              : event
-          emit(connection, { type: "event", event: frame })
+          await im.deliver(event, connection.actorId, (authorized) => {
+            if (
+              authorized.type === "member.revoked" &&
+              connection.conversationId === authorized.conversationId
+            ) {
+              connection.revision++
+              connection.conversationId = undefined
+            }
+            const legacyControl =
+              !connection.groupIm && authorized.type !== "message.created"
+            const frame: ImEvent =
+              legacyControl ||
+              (authorized.type === "message.created" &&
+                connection.conversationId !== authorized.conversationId)
+                ? { ...authorized, type: "conversation.changed", payload: {} }
+                : authorized
+            emit(connection, { type: "event", event: frame })
+          })
         }),
       )
     },

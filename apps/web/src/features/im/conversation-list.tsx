@@ -11,6 +11,7 @@ import { type FormEvent, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { AccountField } from "@/features/auth/account-field"
 import { useChatState } from "./chat-state"
+import { CreateGroup } from "./group-controls"
 import { listKey } from "./history"
 
 export function ConversationList({ name }: { name: string }) {
@@ -88,6 +89,7 @@ export function ConversationList({ name }: { name: string }) {
           </p>
         )}
       </form>
+      <CreateGroup />
       <div className="flex flex-col gap-2 border-t border-border pt-4">
         {list.isPending && (
           <p className="text-sm text-muted-foreground">正在加载会话…</p>
@@ -108,7 +110,20 @@ export function ConversationList({ name }: { name: string }) {
             aria-pressed={selected === item.id}
             onClick={() => select(item.id)}
           >
-            <span className="truncate">{item.peer.name}</span>
+            <span className="truncate">
+              {item.type === "direct" ? item.peer.name : item.title}
+            </span>
+            {!!item.unreadCount && (
+              <span className="sr-only">{item.unreadCount} 条未读</span>
+            )}
+            {!!item.unreadCount && (
+              <span
+                className="ml-auto rounded-full bg-primary px-2 text-xs text-primary-foreground"
+                aria-hidden="true"
+              >
+                {item.unreadCount}
+              </span>
+            )}
           </Button>
         ))}
         {list.hasNextPage && (

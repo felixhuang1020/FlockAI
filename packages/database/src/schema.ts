@@ -5,11 +5,13 @@ import {
   check,
   foreignKey,
   index,
+  integer,
   pgSchema,
   primaryKey,
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core"
 
@@ -105,15 +107,18 @@ export const conversations = flockai.table(
   "conversations",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    type: text("type", { enum: ["direct"] })
+    type: text("type", { enum: ["direct", "group"] })
       .notNull()
       .default("direct"),
-    participantLowId: uuid("participant_low_id")
+    participantLowId: uuid("participant_low_id").references(() => actors.id),
+    participantHighId: uuid("participant_high_id").references(() => actors.id),
+    title: text("title"),
+    lastActivityAt: timestamp("last_activity_at", {
+      withTimezone: true,
+      precision: 3,
+    })
       .notNull()
-      .references(() => actors.id),
-    participantHighId: uuid("participant_high_id")
-      .notNull()
-      .references(() => actors.id),
+      .defaultNow(),
     lastSeq: bigint("last_seq", { mode: "bigint" }).notNull().default(sql`0`),
     createdAt: time("created_at").notNull().defaultNow(),
   },
@@ -122,10 +127,14 @@ export const conversations = flockai.table(
       table.participantLowId,
       table.participantHighId,
     ),
-    check("conversations_direct_only", sql`${table.type} = 'direct'`),
     check(
-      "conversations_pair_order",
-      sql`${table.participantLowId} < ${table.participantHighId}`,
+      "conversations_kind",
+      sql`
+      (${table.type} = 'direct' and ${table.title} is null
+       and ${table.participantLowId} is not null and ${table.participantHighId} is not null
+       and ${table.participantLowId} < ${table.participantHighId})
+      or (${table.type} = 'group' and ${table.title} is not null
+       and ${table.participantLowId} is null and ${table.participantHighId} is null)`,
     ),
   ],
 )
@@ -140,12 +149,34 @@ export const conversationMembers = flockai.table(
       .notNull()
       .references(() => actors.id),
     joinedAt: time("joined_at").notNull().defaultNow(),
+    role: text("role", { enum: ["owner", "admin", "member"] })
+      .notNull()
+      .default("member"),
+    removedAt: time("removed_at"),
+    visibleAfterSeq: bigint("visible_after_seq", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    lastReadSeq: bigint("last_read_seq", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    membershipVersion: integer("membership_version").notNull().default(1),
   },
   (table) => [
     primaryKey({ columns: [table.conversationId, table.actorId] }),
     index("conversation_members_actor_idx").on(
       table.actorId,
       table.conversationId,
+    ),
+    uniqueIndex("conversation_members_owner_idx")
+      .on(table.conversationId)
+      .where(sql`${table.role} = 'owner'`),
+    check(
+      "conversation_members_role",
+      sql`${table.role} in ('owner','admin','member')`,
+    ),
+    check(
+      "conversation_members_read_boundary",
+      sql`${table.visibleAfterSeq} >= 0 and ${table.lastReadSeq} >= ${table.visibleAfterSeq}`,
     ),
   ],
 )
@@ -159,6 +190,10 @@ export const messages = flockai.table(
     clientMessageId: uuid("client_message_id").notNull(),
     seq: bigint("seq", { mode: "bigint" }).notNull(),
     text: text("text").notNull(),
+    format: text("format", { enum: ["plain", "markdown"] })
+      .notNull()
+      .default("plain"),
+    replyToMessageId: uuid("reply_to_message_id"),
     createdAt: time("created_at").notNull().defaultNow(),
   },
   (table) => [
@@ -176,7 +211,14 @@ export const messages = flockai.table(
         conversationMembers.actorId,
       ],
     }),
+    unique("messages_conversation_id").on(table.conversationId, table.id),
+    foreignKey({
+      name: "messages_reply_conversation_fk",
+      columns: [table.conversationId, table.replyToMessageId],
+      foreignColumns: [table.conversationId, table.id],
+    }),
     check("messages_positive_seq", sql`${table.seq} > 0`),
+    check("messages_format", sql`${table.format} in ('plain','markdown')`),
   ],
 )
 
@@ -185,12 +227,18 @@ export const outboxEvents = flockai.table(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     type: text("type", {
-      enum: ["conversation.created", "message.created"],
+      enum: [
+        "conversation.created",
+        "message.created",
+        "member.updated",
+        "receipt.updated",
+      ],
     }).notNull(),
     conversationId: uuid("conversation_id")
       .notNull()
       .references(() => conversations.id),
     messageId: uuid("message_id").references(() => messages.id),
+    targetActorId: uuid("target_actor_id").references(() => actors.id),
     occurredAt: time("occurred_at").notNull().defaultNow(),
     deliveredAt: time("delivered_at"),
   },
@@ -201,8 +249,42 @@ export const outboxEvents = flockai.table(
     check(
       "outbox_event_type",
       sql`
-    (${table.type} = 'conversation.created' and ${table.messageId} is null)
-    or (${table.type} = 'message.created' and ${table.messageId} is not null)`,
+    (${table.type} in ('conversation.created','receipt.updated') and ${table.messageId} is null and ${table.targetActorId} is null)
+    or (${table.type} = 'message.created' and ${table.messageId} is not null and ${table.targetActorId} is null)
+    or (${table.type} = 'member.updated' and ${table.messageId} is null and ${table.targetActorId} is not null)`,
+    ),
+  ],
+)
+
+export const friendships = flockai.table(
+  "friendships",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    actorLowId: uuid("actor_low_id")
+      .notNull()
+      .references(() => actors.id),
+    actorHighId: uuid("actor_high_id")
+      .notNull()
+      .references(() => actors.id),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => actors.id),
+    status: text("status", { enum: ["pending", "accepted", "rejected"] })
+      .notNull()
+      .default("pending"),
+    updatedAt: time("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    unique("friendships_pair").on(table.actorLowId, table.actorHighId),
+    index("friendships_high_idx").on(table.actorHighId),
+    check(
+      "friendships_pair_valid",
+      sql`${table.actorLowId} < ${table.actorHighId}
+    and ${table.requestedBy} in (${table.actorLowId}, ${table.actorHighId})`,
+    ),
+    check(
+      "friendships_status",
+      sql`${table.status} in ('pending','accepted','rejected')`,
     ),
   ],
 )

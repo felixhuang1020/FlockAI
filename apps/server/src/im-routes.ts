@@ -2,16 +2,25 @@ import type { Auth } from "@flockai/auth"
 import type { Database } from "@flockai/database"
 import type { Im } from "@flockai/im"
 import {
+  contactQuerySchema,
   conversationIdSchema,
   conversationListQuerySchema,
   conversationsPath,
   directInputSchema,
+  friendInputSchema,
+  friendListQuerySchema,
+  friendResponseSchema,
+  groupInputSchema,
   historyQuerySchema,
+  inviteMemberSchema,
+  readInputSchema,
+  roleUpdateSchema,
   sendMessageSchema,
 } from "@flockai/protocol"
 import type { Context, Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { createMiddleware } from "hono/factory"
+import { z } from "zod"
 import type { ImConfig } from "./config"
 import {
   authenticated,
@@ -95,6 +104,8 @@ export function mountImRoutes(
         c.get("identity").actor.id,
         query.data.limit ?? limits.pageSize,
         query.data.afterId,
+        query.data.cursor,
+        query.data.scope === "all",
       ),
     )
   })
@@ -106,16 +117,131 @@ export function mountImRoutes(
     identity,
     limitWrites,
     async (c) => {
-      const input = directInputSchema.safeParse(await readJson(c))
+      const input = z
+        .union([directInputSchema, groupInputSchema])
+        .safeParse(await readJson(c))
       const actorId = c.get("identity").actor.id
-      if (!input.success || input.data.peerActorId === actorId)
-        return invalid(c)
+      if (!input.success) return invalid(c)
+      if ("peerActorIds" in input.data) {
+        const peers = [...new Set(input.data.peerActorIds)]
+        if (peers.includes(actorId)) return invalid(c)
+        const group = await im.startGroup(actorId, input.data.title, peers)
+        return group
+          ? c.json(group, 201)
+          : failure(
+              c,
+              "INVITE_REQUIRES_FRIEND",
+              "Invitations require accepted friends",
+              403,
+            )
+      }
+      if (input.data.peerActorId === actorId) return invalid(c)
       const result = await im.startDirect(actorId, input.data.peerActorId)
       return result
         ? c.json(result)
         : failure(c, "ACTOR_NOT_FOUND", "Actor not found", 404)
     },
   )
+
+  const actor = (c: Context<IdentityEnv>) => c.get("identity").actor.id
+  const write = [origin, maxBody, identity, limitWrites] as const
+  const memberResult = (c: Context<IdentityEnv>, status: string) => {
+    if (status === "missing") return missing(c)
+    if (status === "full") return failure(c, "GROUP_FULL", "Group is full", 409)
+    if (status === "forbidden")
+      return failure(c, "NOT_ALLOWED", "Member change is not allowed", 403)
+    return c.json({ ok: true })
+  }
+
+  app.get("/api/v1/users", identity, limitWrites, async (c) => {
+    const query = contactQuerySchema.safeParse(c.req.query())
+    if (!query.success) return invalid(c)
+    return c.json({
+      items: await im.contacts(
+        actor(c),
+        query.data.query,
+        query.data.limit ?? 15,
+      ),
+    })
+  })
+  app.get("/api/v1/friendships", identity, async (c) => {
+    const query = friendListQuerySchema.safeParse(c.req.query())
+    if (!query.success) return invalid(c)
+    return c.json(
+      await im.friends(
+        actor(c),
+        query.data.limit ?? limits.pageSize,
+        query.data.afterId,
+      ),
+    )
+  })
+  app.post("/api/v1/friendships", ...write, async (c) => {
+    const input = friendInputSchema.safeParse(await readJson(c))
+    if (!input.success || input.data.actorId === actor(c)) return invalid(c)
+    const result = await im.requestFriend(actor(c), input.data.actorId)
+    return result
+      ? c.json({ ok: true })
+      : failure(c, "ACTOR_NOT_FOUND", "Actor not found", 404)
+  })
+  app.patch("/api/v1/friendships/:id", ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("id"))
+    const input = friendResponseSchema.safeParse(await readJson(c))
+    if (!id.success || !input.success) return invalid(c)
+    const result = await im.respondToFriend(
+      id.data,
+      actor(c),
+      input.data.status,
+    )
+    return result
+      ? c.json({ ok: true })
+      : failure(c, "FRIEND_REQUEST_NOT_FOUND", "Friend request not found", 404)
+  })
+
+  const detailPath = `${conversationsPath}/:conversationId`
+  app.get(detailPath, identity, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    if (!id.success) return invalid(c)
+    const result = await im.detail(id.data, actor(c))
+    return result ? c.json(result) : missing(c)
+  })
+  app.post(`${detailPath}/members`, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const input = inviteMemberSchema.safeParse(await readJson(c))
+    if (!id.success || !input.success) return invalid(c)
+    return memberResult(
+      c,
+      await im.changeMember(id.data, actor(c), input.data.actorId, "invite"),
+    )
+  })
+  app.delete(`${detailPath}/members/:actorId`, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const target = conversationIdSchema.safeParse(c.req.param("actorId"))
+    if (!id.success || !target.success) return invalid(c)
+    return memberResult(
+      c,
+      await im.changeMember(id.data, actor(c), target.data, "remove"),
+    )
+  })
+  app.patch(`${detailPath}/members/:actorId`, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const target = conversationIdSchema.safeParse(c.req.param("actorId"))
+    const input = roleUpdateSchema.safeParse(await readJson(c))
+    if (!id.success || !target.success || !input.success) return invalid(c)
+    return memberResult(
+      c,
+      await im.changeMember(id.data, actor(c), target.data, input.data.role),
+    )
+  })
+  app.post(`${detailPath}/read`, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const input = readInputSchema.safeParse(await readJson(c))
+    if (!id.success || !input.success) return invalid(c)
+    const result = await im.markRead(id.data, actor(c), input.data.seq)
+    if (result.status === "missing") return missing(c)
+    if (result.status === "invalid")
+      return failure(c, "INVALID_READ_CURSOR", "Message is not visible", 400)
+    return c.json({ lastReadSeq: result.lastReadSeq })
+  })
 
   const messagePath = `${conversationsPath}/:conversationId/messages`
   app.get(messagePath, identity, async (c) => {
@@ -146,11 +272,18 @@ export function mountImRoutes(
       input.data,
     )
     if (result.status === "missing") return missing(c)
+    if (result.status === "invalid-reply")
+      return failure(
+        c,
+        "REPLY_NOT_VISIBLE",
+        "Referenced message is not visible",
+        400,
+      )
     if (result.status === "conflict")
       return failure(
         c,
         "MESSAGE_ID_CONFLICT",
-        "Message ID already used for different text",
+        "Message ID already used for different content",
         409,
       )
     return c.json(result.message)

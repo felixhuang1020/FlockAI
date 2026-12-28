@@ -14,7 +14,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 
 产品理念参考现代即时通信与 AI 协作产品，但 FlockAI 是独立设计的项目，不隶属于或复制 WhatsApp、Grok Bot、Teamily AI。
 
-> **M2 提供一对一纯文本私聊。** 登录后可通过对方分享的 Actor ID 发起私聊，收发消息并在重连后恢复历史。群聊、好友和 Agent 功能按路线图交付，当前未发布版本。
+> **M3 提供真人基础 IM。** 支持联系人搜索、好友申请、私聊、群聊、成员管理、已读与未读、引用回复和基础 Markdown。当前未发布版本。
 
 ## 产品目标
 
@@ -79,13 +79,13 @@ flowchart TD
 ## 当前项目结构
 
 ```text
-apps/web            Next.js Web、账户页面和私聊工作区
+apps/web            Next.js Web、账户页面和 IM 工作区
 apps/server         Hono API、认证、WebSocket 和 outbox 投递
 packages/auth       Better Auth 服务端配置
 packages/database   Drizzle schema、迁移和用户身份查询
-packages/im         私聊、会话权限和消息协议映射
+packages/im         好友、会话权限和消息协议映射
 packages/protocol   REST 与 WebSocket 的共享 Zod 契约
-packages/sdk        浏览器私聊 API、事件连接和消息合并
+packages/sdk        浏览器 IM API、事件连接和消息合并
 tests               独立 PostgreSQL 集成测试和 Playwright E2E
 packages/shared     请求超时工具
 .github/workflows   GitHub Actions 工作流
@@ -115,7 +115,7 @@ curl -fsS http://127.0.0.1:3001/api/v1/healthz
 curl -fsS http://127.0.0.1:3001/api/v1/readyz
 ```
 
-`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且当前认证、私聊数据表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表，M2 迁移增加会话、成员、消息和 outbox。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
+`healthz` 返回 `{"status":"ok"}`，表示 API 进程可响应。`readyz` 在 PostgreSQL 可用且当前认证、IM 数据表存在时返回 `{"status":"ready"}`，否则返回 HTTP 503。首份迁移创建 `flockai` schema，M1 迁移增加认证表与人类身份表，M2 迁移增加会话、成员、消息和 outbox，M3 增加好友关系、群成员权限、读游标和引用。Drizzle 将执行记录写入 `drizzle.__drizzle_migrations`。在同一数据库重复执行迁移只会应用尚未执行的版本。
 
 前台按 Ctrl+C 停止 Web 和 API，再运行 `docker compose stop postgres` 停止开发数据库，数据保存在命名卷中。若端口冲突，调整下表中对应配置。改 PostgreSQL 端口时同步修改 `DATABASE_URL`。
 
@@ -144,18 +144,18 @@ curl -fsS http://127.0.0.1:3001/api/v1/readyz
 
 ### 常用命令
 
-| 命令                       | 功能                                           |
-| -------------------------- | ---------------------------------------------- |
-| `bun run dev`              | 同时启动 Web 和 API                            |
-| `bun run build`            | 先构建 Hono API，再构建 Next.js Web            |
-| `bun run typecheck`        | 检查所有工作区的 TypeScript                    |
-| `bun run lint`             | 执行 Biome lint                                |
-| `bun run format:check`     | 检查 Biome 格式                                |
-| `bun run test`             | 测试 API、协议、环境配置及超时行为             |
-| `bun run test:integration` | 使用独立 PostgreSQL 测试认证、消息与 WebSocket |
-| `bun run test:e2e`         | 使用 Chromium 验证双用户认证、私聊和断线恢复   |
-| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照          |
-| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库               |
+| 命令                       | 功能                                             |
+| -------------------------- | ------------------------------------------------ |
+| `bun run dev`              | 同时启动 Web 和 API                              |
+| `bun run build`            | 先构建 Hono API，再构建 Next.js Web              |
+| `bun run typecheck`        | 检查所有工作区的 TypeScript                      |
+| `bun run lint`             | 执行 Biome lint                                  |
+| `bun run format:check`     | 检查 Biome 格式                                  |
+| `bun run test`             | 测试 API、协议、环境配置及超时行为               |
+| `bun run test:integration` | 使用独立 PostgreSQL 测试认证、消息与 WebSocket   |
+| `bun run test:e2e`         | 使用 Chromium 验证认证、私聊恢复、群聊与成员撤权 |
+| `bun run db:generate`      | 从 Drizzle schema 生成 SQL 迁移和快照            |
+| `bun run db:migrate`       | 将已审查的迁移应用到配置的数据库                 |
 
 ### 本地验收环境
 
@@ -174,23 +174,36 @@ bun run test:e2e
 
 集成与 E2E 脚本要求 `TEST_DATABASE_URL` 是回环地址上的 `flockai_test` 数据库。Playwright 临时使用 Web 端口 3300 和 API 端口 3301。运行前停掉同一工作目录中的其他 Next.js 开发进程。
 
-验收结果见 [M2 进度](./ROADMAP.md#6-m2--即时通信核心w34)。
+验收结果见 [M3 进度](./ROADMAP.md#7-m3--完整基础-imw56)。
 
-### 发起私聊
+### 联系人、私聊和群聊
 
-对方从个人资料页复制 Actor ID 并主动分享给你。将 ID 粘贴到工作区的「对方的 Actor ID」并发起私聊。消息只支持纯文本。浏览器收到持久化确认后显示发送成功，失败后可使用原消息 ID 重试。
+在工作区打开「联系人」，按显示名或 Actor ID 搜索。好友申请由收件人接受或拒绝。可以从好友列表打开私聊，也可以粘贴对方主动分享的 Actor ID 发起私聊。
+
+创建群聊时可以选择已接受的好友。群主可任免管理员，群主和管理员可邀请各自的好友和移除普通成员。群主也可移除管理员。邀请成功即加入，只能访问本次加入后的群消息。移除会撤销服务端访问，旧成员行继续用于关联历史消息。
+
+会话按最后一条已提交消息排序。可见消息推动读游标，未读数排除自己发送的消息。私聊显示对方是否已读，群聊显示读过自己消息的人数。发送失败可沿用原消息 ID 重试。新消息支持基础 Markdown，M2 的既有消息保持纯文本。引用预览按查看者权限显示。
 
 ![FlockAI 私聊工作区，使用本地验收数据](./docs/images/m2-workspace.jpg)
 
-| 方法和路径                                | 用途                                                                              |
-| ----------------------------------------- | --------------------------------------------------------------------------------- |
-| `GET /api/v1/conversations`               | 当前成员的会话列表，支持 `afterId` 和 `limit`                                     |
-| `POST /api/v1/conversations`              | 提交 `peerActorId` 创建或取得同一个私聊                                           |
-| `GET /api/v1/conversations/:id/messages`  | 按序号读取历史，`beforeSeq` 向前翻页，`afterSeq` 用于补拉                         |
-| `POST /api/v1/conversations/:id/messages` | 提交 `text` 和 `clientMessageId`，同键同文重试返回原消息                          |
-| `WS /api/v1/ws`                           | 用现有会话 Cookie 和 `APP_ORIGIN` 握手，支持 `subscribe`、`unsubscribe` 和 `ping` |
+| 方法和路径                                          | 用途                                                                                  |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /api/v1/users?query=`                          | 登录后搜索联系人，返回 Actor ID 和显示名                                              |
+| `GET /api/v1/friendships`                           | 查看好友和申请，支持 `afterId` 与 `limit`                                             |
+| `POST /api/v1/friendships`                          | 提交 `actorId` 发起申请                                                               |
+| `PATCH /api/v1/friendships/:id`                     | 由收件人接受或拒绝                                                                    |
+| `GET /api/v1/conversations?scope=all`               | 查看可访问的私聊与群聊，用 `cursor` 分页。省略 `scope` 兼容 M2 私聊列表               |
+| `POST /api/v1/conversations`                        | 提交 `peerActorId` 发起私聊，或提交 `type: group`、`title` 和 `peerActorIds` 创建群聊 |
+| `GET /api/v1/conversations/:id`                     | 查看会话信息、有效成员和读游标                                                        |
+| `POST /api/v1/conversations/:id/members`            | 邀请好友加入群聊                                                                      |
+| `PATCH /api/v1/conversations/:id/members/:actorId`  | 群主任免管理员                                                                        |
+| `DELETE /api/v1/conversations/:id/members/:actorId` | 按角色权限移除成员                                                                    |
+| `GET /api/v1/conversations/:id/messages`            | `beforeSeq` 翻阅历史，`afterSeq` 补拉可见消息                                         |
+| `POST /api/v1/conversations/:id/messages`           | 提交 `text`、`clientMessageId`，可附 `format` 和 `replyToMessageId`                   |
+| `POST /api/v1/conversations/:id/read`               | 提交可见的消息序号 `seq`                                                              |
+| `WS /api/v1/ws`                                     | 使用会话 Cookie 和 `APP_ORIGIN` 握手，支持 `subscribe`、`unsubscribe`、`ping`         |
 
-事件信封包含 `version`、`eventId`、`type`、`conversationId`、`occurredAt` 和 `payload`。工作区通过 `conversation.changed` 更新列表，已订阅的会话通过 `message.created` 接收消息。消息 `seq` 使用十进制字符串。重连后通过 HTTP 补拉，PostgreSQL 保存权威历史。运行一个 Hono 进程处理 outbox，HTTPS 部署时由同源代理将 `/api/v1/ws` 的 WSS 升级转发至 Hono。[M2 投递设计](./docs/adr/0001-m2-message-delivery.md)
+M3 Web 在连接就绪后发送带 `group-im` 能力的 `hello`，接收成员更新、撤权和已读通知。消息 `seq` 使用十进制字符串。重连按当前成员版本恢复订阅并通过 HTTP 补拉。运行一个 Hono 进程处理 outbox。HTTPS 部署时由同源代理将 `/api/v1/ws` 的 WSS 升级转发至 Hono。[群成员授权设计](./docs/adr/0002-m3-group-visibility.md)
 
 ## 自托管（M7 目标）
 

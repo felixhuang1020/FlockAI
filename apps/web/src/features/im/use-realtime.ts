@@ -6,16 +6,18 @@ import {
 } from "@flockai/sdk"
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
+import { useChatState } from "./chat-state"
 import {
   catchUp,
   compareSeq,
+  detailKey,
   type History,
   historyKey,
   listKey,
   mergeHistory,
 } from "./history"
 
-export function useRealtime(selected: string | null) {
+export function useRealtime(selected: string | null, actorId: string) {
   const cache = useQueryClient()
   const [status, setStatus] = useState<ConnectionStatus>("connecting")
   const [error, setError] = useState("")
@@ -65,6 +67,8 @@ export function useRealtime(selected: string | null) {
           if (frame.type === "ready") {
             setError("")
             void cache.invalidateQueries({ queryKey: listKey })
+            if (selected)
+              void cache.invalidateQueries({ queryKey: detailKey(selected) })
             if (selected) {
               requestId = crypto.randomUUID()
               connection.send({
@@ -79,17 +83,56 @@ export function useRealtime(selected: string | null) {
             frame.requestId === requestId &&
             frame.conversationId === selected
           ) {
+            const key = historyKey(frame.conversationId)
+            const cached = cache.getQueryData<History>(key)
+            if (
+              cached &&
+              frame.membershipVersion !== undefined &&
+              cached.membershipVersion !== frame.membershipVersion
+            ) {
+              cache.removeQueries({ queryKey: key })
+            }
             void synchronize(frame.conversationId)
           }
-          if (frame.type === "error" && frame.requestId === requestId)
+          if (
+            frame.type === "error" &&
+            frame.requestId === requestId &&
+            selected
+          ) {
+            useChatState.getState().revoke(selected)
+            cache.removeQueries({ queryKey: historyKey(selected) })
+            cache.removeQueries({ queryKey: detailKey(selected) })
+            void cache.invalidateQueries({ queryKey: listKey })
             setError("无法订阅此会话")
+          }
           if (frame.type !== "event" || seen.has(frame.event.eventId)) return
           const { event } = frame
           seen.add(event.eventId)
           const oldest = seen.values().next().value
           if (seen.size > 512 && oldest) seen.delete(oldest)
-          if (event.type === "conversation.changed") {
-            void cache.invalidateQueries({ queryKey: listKey })
+          void cache.invalidateQueries({ queryKey: listKey })
+          if (event.type === "member.revoked") {
+            useChatState.getState().revoke(event.conversationId)
+            cache.removeQueries({ queryKey: historyKey(event.conversationId) })
+            cache.removeQueries({ queryKey: detailKey(event.conversationId) })
+            return
+          }
+          if (
+            event.type === "member.updated" ||
+            event.type === "receipt.updated"
+          ) {
+            void cache.invalidateQueries({
+              queryKey: detailKey(event.conversationId),
+            })
+          }
+          if (
+            event.type === "member.updated" &&
+            event.payload.actorId === actorId &&
+            event.conversationId === selected
+          ) {
+            // A delayed removal notification may be followed by a newer membership.
+            cache.removeQueries({ queryKey: historyKey(selected) })
+            void synchronize(selected)
           }
           if (
             event.type === "message.created" &&
@@ -122,7 +165,7 @@ export function useRealtime(selected: string | null) {
       connection.send({ type: "unsubscribe" })
       connection.close()
     }
-  }, [cache, selected, attempt])
+  }, [cache, selected, attempt, actorId])
 
   return { status, error, retry: () => retry((value) => value + 1) }
 }

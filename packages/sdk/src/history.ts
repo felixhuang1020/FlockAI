@@ -4,6 +4,7 @@ export type History = {
   items: Message[]
   hasOlder: boolean
   coveredThrough: string
+  membershipVersion?: number
 }
 
 export function compareSeq(a: string, b: string) {
@@ -24,5 +25,5 @@ export function mergeHistory(
     if (seq === cursor + 1n) cursor = seq
     if (seq > cursor) break
   }
-  return { items, hasOlder, coveredThrough: cursor.toString() }
+  return { ...current, items, hasOlder, coveredThrough: cursor.toString() }
 }

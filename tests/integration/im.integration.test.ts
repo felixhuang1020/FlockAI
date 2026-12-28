@@ -418,3 +418,332 @@ describe("M2 direct conversations", () => {
     })
   })
 })
+
+const friendPath = "/api/v1/friendships"
+type Account = Awaited<ReturnType<typeof account>>
+
+function write(path: string, person: Account, body?: object, method = "POST") {
+  const headers = new Headers({ Origin: origin, Cookie: person.cookie })
+  if (body) headers.set("Content-Type", "application/json")
+  return app.request(
+    new Request(new URL(path, origin), {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+  )
+}
+
+async function pairFriends(a: Account, b: Account) {
+  expect((await write(friendPath, a, { actorId: b.actorId })).status).toBe(200)
+  const { items } = await (await request(friendPath, b.cookie)).json()
+  const invitation = items.find(
+    (item: { peer: { actorId: string } }) => item.peer.actorId === a.actorId,
+  )
+  expect(invitation?.status).toBe("pending")
+  expect(
+    (
+      await write(
+        `${friendPath}/${invitation.id}`,
+        b,
+        { status: "accepted" },
+        "PATCH",
+      )
+    ).status,
+  ).toBe(200)
+}
+
+async function group(owner: Account, peers: Account[] = []) {
+  const response = await write(conversations, owner, {
+    type: "group",
+    title: "M3 fixture",
+    peerActorIds: peers.map((peer) => peer.actorId),
+  })
+  expect(response.status).toBe(201)
+  return (await response.json()).id as string
+}
+
+async function postText(
+  id: string,
+  person: Account,
+  text: string,
+  replyToMessageId?: string,
+) {
+  const response = await write(messagePath(id), person, {
+    clientMessageId: crypto.randomUUID(),
+    text,
+    replyToMessageId,
+  })
+  expect(response.status).toBe(200)
+  return await response.json()
+}
+
+describe("M3 contacts and groups", () => {
+  test("contact search is private and reciprocal friend requests converge", async () => {
+    const [a, b, c] = await Promise.all([
+      account("Search AAA"),
+      account("Search BBB"),
+      account("Outsider"),
+    ])
+    const search = await request(`/api/v1/users?query=${b.actorId}`, a.cookie)
+    expect(await search.json()).toEqual({
+      items: [{ actorId: b.actorId, name: "Search BBB" }],
+    })
+    expect((await request("/api/v1/users?query=Search")).status).toBe(401)
+    const attempts = await Promise.all([
+      write(friendPath, a, { actorId: b.actorId }),
+      write(friendPath, b, { actorId: a.actorId }),
+    ])
+    expect(attempts.map((response) => response.status)).toEqual([200, 200])
+    const first = await (await request(friendPath, a.cookie)).json()
+    const second = await (await request(friendPath, b.cookie)).json()
+    expect(first.items).toHaveLength(1)
+    expect(second.items[0].id).toBe(first.items[0].id)
+    const requester = first.items[0].requestedBy === a.actorId ? a : b
+    const recipient = requester === a ? b : a
+    const path = `${friendPath}/${first.items[0].id}`
+    expect((await write(path, c, { status: "accepted" }, "PATCH")).status).toBe(
+      404,
+    )
+    expect(
+      (await write(path, requester, { status: "accepted" }, "PATCH")).status,
+    ).toBe(404)
+    expect(
+      (await write(path, recipient, { status: "rejected" }, "PATCH")).status,
+    ).toBe(200)
+    expect(
+      (await write(friendPath, requester, { actorId: recipient.actorId }))
+        .status,
+    ).toBe(200)
+    expect(
+      (await write(path, recipient, { status: "accepted" }, "PATCH")).status,
+    ).toBe(200)
+    expect((await (await request(friendPath, c.cookie)).json()).items).toEqual(
+      [],
+    )
+  })
+
+  test("enforces group roles, join boundaries, and realtime removal even for pending messages", async () => {
+    const [a, b, c, d] = await Promise.all([
+      account("Owner"),
+      account("Admin"),
+      account("Late"),
+      account("Outside"),
+    ])
+    await pairFriends(a, b)
+    await pairFriends(b, c)
+    const id = await group(a, [b])
+    const member = (person: Account) =>
+      `${conversations}/${id}/members/${person.actorId}`
+    const invite = `${conversations}/${id}/members`
+    await postText(id, a, "only original members can read")
+    expect((await write(invite, b, { actorId: c.actorId })).status).toBe(403)
+    expect((await write(member(b), b, { role: "admin" }, "PATCH")).status).toBe(
+      403,
+    )
+    expect((await write(member(b), a, { role: "admin" }, "PATCH")).status).toBe(
+      200,
+    )
+    expect((await write(member(a), b, undefined, "DELETE")).status).toBe(403)
+    expect((await write(invite, a, { actorId: d.actorId })).status).toBe(403)
+    expect((await write(invite, b, { actorId: c.actorId })).status).toBe(200)
+    expect(
+      await (await request(messagePath(id), c.cookie)).json(),
+    ).toMatchObject({ items: [], visibleAfterSeq: "1", membershipVersion: 1 })
+
+    const client = connect(c.cookie)
+    try {
+      await client.waitFor((frame) => frame.type === "ready")
+      client.socket.send(
+        JSON.stringify({ type: "hello", capabilities: ["group-im"] }),
+      )
+      client.socket.send(
+        JSON.stringify({
+          type: "subscribe",
+          conversationId: id,
+          requestId: crypto.randomUUID(),
+        }),
+      )
+      await client.waitFor((frame) => frame.type === "subscribed")
+      const delivered = await postText(id, b, "new group message")
+      await im.flushOutbox(realtime.publish)
+      const receipt = await client.waitFor(
+        (frame) =>
+          frame.type === "event" &&
+          frame.event.type === "message.created" &&
+          frame.event.conversationId === id,
+      )
+      expect(receipt).toMatchObject({
+        event: { payload: { id: delivered.id } },
+      })
+      expect(
+        client.frames.filter(
+          (frame) =>
+            frame.type === "event" &&
+            frame.event.type === "message.created" &&
+            frame.event.conversationId === id,
+        ),
+      ).toHaveLength(1)
+
+      const pending = await postText(id, b, "pending at removal")
+      expect((await write(member(c), b, undefined, "DELETE")).status).toBe(200)
+      await im.flushOutbox(realtime.publish)
+      await client.waitFor(
+        (frame) =>
+          frame.type === "event" && frame.event.type === "member.revoked",
+      )
+      expect(
+        client.frames.some(
+          (frame) =>
+            frame.type === "event" &&
+            frame.event.type === "message.created" &&
+            frame.event.payload.id === pending.id,
+        ),
+      ).toBe(false)
+      expect((await request(messagePath(id), c.cookie)).status).toBe(404)
+      expect(
+        (
+          await write(messagePath(id), c, {
+            clientMessageId: crypto.randomUUID(),
+            text: "cannot send",
+          })
+        ).status,
+      ).toBe(404)
+      const retryId = crypto.randomUUID()
+      client.socket.send(
+        JSON.stringify({
+          type: "subscribe",
+          conversationId: id,
+          requestId: retryId,
+        }),
+      )
+      await client.waitFor(
+        (frame) => frame.type === "error" && frame.requestId === retryId,
+      )
+      expect((await write(invite, b, { actorId: c.actorId })).status).toBe(200)
+      expect(
+        await (await request(`${messagePath(id)}?afterSeq=0`, c.cookie)).json(),
+      ).toMatchObject({ items: [], visibleAfterSeq: "3", membershipVersion: 2 })
+    } finally {
+      client.socket.close()
+    }
+  })
+
+  test("read cursors move forward over visible messages and unread counts exclude the viewer's writes", async () => {
+    const [a, b] = await Promise.all([account("Reader A"), account("Reader B")])
+    const { id } = await direct(a, b)
+    const another = await group(a)
+    await postText(id, a, "first")
+    await postText(id, b, "second")
+    await postText(id, a, "third")
+    const path = `${conversations}/${id}/read`
+    const listed = (await (await request(conversations, b.cookie)).json()).items
+    expect(listed[0]).toMatchObject({ id, unreadCount: 2 })
+    const legacy = await (
+      await request(`${conversations}?limit=1`, a.cookie)
+    ).json()
+    expect(legacy.items[0].id).toBe(id)
+    expect(legacy.nextCursor).toBeNull()
+    const head = await (
+      await request(`${conversations}?scope=all&limit=1`, a.cookie)
+    ).json()
+    const next = await (
+      await request(
+        `${conversations}?scope=all&cursor=${encodeURIComponent(head.nextCursor)}`,
+        a.cookie,
+      )
+    ).json()
+    expect(next.items[0].id).toBe(another)
+    expect(await (await write(path, b, { seq: "3" })).json()).toEqual({
+      lastReadSeq: "3",
+    })
+    expect(await (await write(path, b, { seq: "1" })).json()).toEqual({
+      lastReadSeq: "3",
+    })
+    expect((await write(path, b, { seq: "999" })).status).toBe(400)
+    const detail = await (
+      await request(`${conversations}/${id}`, a.cookie)
+    ).json()
+    expect(
+      detail.members.find(
+        (member: { actorId: string }) => member.actorId === b.actorId,
+      ).lastReadSeq,
+    ).toBe("3")
+    expect(
+      (await (await request(conversations, b.cookie)).json()).items[0]
+        .unreadCount,
+    ).toBe(0)
+  })
+
+  test("validates reply targets and redacts quoted history for a later member over HTTP and WS", async () => {
+    const [a, b] = await Promise.all([account("Quoter"), account("Late")])
+    await pairFriends(a, b)
+    const id = await group(a)
+    const original = await postText(id, a, "private earlier excerpt")
+    expect(
+      (await write(`${conversations}/${id}/members`, a, { actorId: b.actorId }))
+        .status,
+    ).toBe(200)
+    const client = connect(b.cookie)
+    try {
+      await client.waitFor((frame) => frame.type === "ready")
+      client.socket.send(
+        JSON.stringify({ type: "hello", capabilities: ["group-im"] }),
+      )
+      client.socket.send(
+        JSON.stringify({
+          type: "subscribe",
+          conversationId: id,
+          requestId: crypto.randomUUID(),
+        }),
+      )
+      await client.waitFor((frame) => frame.type === "subscribed")
+      const reply = await postText(id, a, "visible reply", original.id)
+      expect(reply.reply).toEqual({
+        visible: true,
+        id: original.id,
+        excerpt: "private earlier excerpt",
+      })
+      expect(
+        (
+          await write(messagePath(id), b, {
+            clientMessageId: crypto.randomUUID(),
+            text: "blocked",
+            replyToMessageId: original.id,
+          })
+        ).status,
+      ).toBe(400)
+      expect(
+        (await write(`${conversations}/${id}/read`, b, { seq: "1" })).status,
+      ).toBe(400)
+      const { id: other } = await direct(a, b)
+      expect(
+        (
+          await write(messagePath(other), a, {
+            clientMessageId: crypto.randomUUID(),
+            text: "foreign",
+            replyToMessageId: original.id,
+          })
+        ).status,
+      ).toBe(400)
+      expect(
+        await (await request(messagePath(id), b.cookie)).json(),
+      ).toMatchObject({ items: [{ id: reply.id, reply: { visible: false } }] })
+      await im.flushOutbox(realtime.publish)
+      const notification = await client.waitFor(
+        (frame) =>
+          frame.type === "event" &&
+          frame.event.type === "message.created" &&
+          frame.event.payload.id === reply.id,
+      )
+      expect(notification).toMatchObject({
+        event: { payload: { reply: { visible: false } } },
+      })
+      expect(JSON.stringify(client.frames)).not.toContain(
+        "private earlier excerpt",
+      )
+    } finally {
+      client.socket.close()
+    }
+  })
+})
