@@ -2,7 +2,7 @@
 
 > Open-source AI Native Messenger
 >
-> 规划基线：2026-12-28 | 当前阶段：M0 本地验收通过，待远端 CI 验证
+> 规划基线：2026-12-28 | 当前阶段：M0 已完成
 
 本文负责开发顺序、工作拆分、里程碑和验收标准。工程约束以 [AGENTS.md](./AGENTS.md) 为准，产品介绍及实际使用方式见 [README.md](./README.md)。
 
@@ -19,16 +19,16 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 
 ## 2. 里程碑总览
 
-| ID  | 周期   | 版本目标     | 主要交付物                 | 依赖 | 状态                    |
-| --- | ------ | ------------ | -------------------------- | ---- | ----------------------- |
-| M0  | W1     | v0.0.1       | 可运行的 Bun Monorepo      | 无   | 本地验收通过，待远端 CI |
-| M1  | W2     | v0.0.2       | 注册登录、统一身份         | M0   | 待启动                  |
-| M2  | W3–4   | v0.1.0-alpha | 两人实时私聊               | M1   | 待启动                  |
-| M3  | W5–6   | v0.1.0       | 完整基础 IM                | M2   | 待启动                  |
-| M4  | W7–9   | v0.2.0-alpha | 独立 Agent Harness         | M3   | 待启动                  |
-| M5  | W10    | v0.2.0       | AI 私聊及运行状态          | M4   | 待启动                  |
-| M6  | W11–13 | v0.3.0       | 人机群聊、@Agent、受控工具 | M5   | 待启动                  |
-| M7  | W14–16 | v0.4.0       | 可自托管开源 MVP           | M6   | 待启动                  |
+| ID  | 周期   | 版本目标     | 主要交付物                 | 依赖 | 状态   |
+| --- | ------ | ------------ | -------------------------- | ---- | ------ |
+| M0  | W1     | v0.0.1       | 可运行的 Bun Monorepo      | 无   | 已完成 |
+| M1  | W2     | v0.0.2       | 注册登录、统一身份         | M0   | 待启动 |
+| M2  | W3–4   | v0.1.0-alpha | 两人实时私聊               | M1   | 待启动 |
+| M3  | W5–6   | v0.1.0       | 完整基础 IM                | M2   | 待启动 |
+| M4  | W7–9   | v0.2.0-alpha | 独立 Agent Harness         | M3   | 待启动 |
+| M5  | W10    | v0.2.0       | AI 私聊及运行状态          | M4   | 待启动 |
+| M6  | W11–13 | v0.3.0       | 人机群聊、@Agent、受控工具 | M5   | 待启动 |
+| M7  | W14–16 | v0.4.0       | 可自托管开源 MVP           | M6   | 待启动 |
 
 版本号是发布目标，不代表已经发布。M0/M1 可仅保留内部标签；M3/M5/M6 为可独立体验的版本节点。AGENTS.md 的 P0–P4 与本表对应：P0=M0+M1，P1=M2+M3，P2=M4+M5，P3=M6，P4=M7。
 
@@ -72,7 +72,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 
 - [x] 全新开发环境可安装依赖、启动数据库、应用迁移并运行 Web / Server。
 - [x] GET /api/v1/healthz 成功（与路由约定一致）；浏览器可以访问 API。
-- [ ] typecheck、lint、test、build 及冻结 lockfile 安装在 CI 通过（只运行已定义脚本）。
+- [x] typecheck、lint、test、build 及冻结 lockfile 安装在 CI 通过（只运行已定义脚本）。
 - [x] 无额外包管理器锁文件、无真实密钥、无伪造功能状态。
 
 ### 验证记录
@@ -80,7 +80,8 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - 本地在干净工作目录通过 `bun install --frozen-lockfile`、`bun run typecheck`、`bun run lint`、`bun run format:check`、`bun run test`（11 项）和 `bun run build`。
 - 使用隔离的 PostgreSQL 18.7 容器验证 Compose 启动、空库迁移及重跑。重复迁移后只有一条记录。数据库停止时 `healthz` 保持 200，`readyz` 返回 503；数据库恢复后 `readyz` 返回 200。
 - Chromium 验证 Web 发出真实跨源请求、API 停止后的失败反馈、API 恢复后的重试及拒绝未授权的浏览器来源。
-- GitHub Actions 工作流已配置。远端 CI 未运行，该验收项保留待验证。v0.0.1 尚未打标签。
+- 提交 `ad5e87e` 在 GitHub Actions 的 `ubuntu-latest` runner 上通过冻结安装、类型与格式检查、lint、测试、构建、Compose 启动、重复迁移和 API 健康检查。[CI #52228328359](https://github.com/felixhuang1020/FlockAI/actions/runs/52228328359)
+- v0.0.1 尚未打标签。
 
 **当前交付**包括工程骨架、第一份迁移、本地开发指引和 CI 工作流。
 

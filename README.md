@@ -14,7 +14,7 @@ FlockAI 是一个面向个人和团队的开源、可自托管的 AI 原生即�
 
 产品理念参考现代即时通信与 AI 协作产品，但 FlockAI 是独立设计的项目，不隶属于或复制 WhatsApp、Grok Bot、Teamily AI。
 
-> **当前状态为 M0 工程初始化。** 当前可运行 Web 健康检查页、Hono API 和开发 PostgreSQL。M0 的本地验收已通过，GitHub Actions 尚未运行。注册、聊天和 Agent 功能按路线图交付，当前未发布版本。
+> **当前状态为 M0 工程初始化。** 当前可运行 Web 健康检查页、Hono API 和开发 PostgreSQL。M0 已通过本地验收和 GitHub Actions。注册、聊天和 Agent 功能按路线图交付，当前未发布版本。
 
 ## 产品目标
 
