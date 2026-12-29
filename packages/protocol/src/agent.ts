@@ -110,6 +110,18 @@ export const agentFailureSchema = z.enum([
 ])
 export type AgentFailure = z.infer<typeof agentFailureSchema>
 export type AgentModel = z.infer<typeof agentModelSchema>
+
+/**
+ * Placeholder selection used when the owner has no model configured at all.
+ * The Worker refuses to run it (MODEL_CONNECTION_UNAVAILABLE), so it can never
+ * reach an external provider; it only marks "this bot has no usable model yet".
+ */
+export const noModelAgentModel = { provider: "mock", model: "local" } as const
+
+export function isNoModelAgentModel(model: AgentModel): boolean {
+  return model.provider === "mock"
+}
+
 export type AgentConfiguration = z.infer<typeof agentConfigurationSchema>
 export type AgentLimits = z.infer<typeof agentLimitsSchema>
 export type AgentRunInput = z.infer<typeof submitAgentRunSchema>

@@ -519,7 +519,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - [x] **MS7-01 主智能体身份、迁移与幂等懒创建**：新增一条紧接 M7.6 之后编号的 Drizzle 迁移，为 `agents` 增加 `is_primary boolean not null default false`（部分唯一索引 `(owner_id) WHERE is_primary`，**不按 `enabled` 过滤**，数据库层保证每个用户终身最多一条主 Bot 记录）与 `created_by_agent_id uuid null`（外键指向 `agents.id`，删除来源时 `onDelete: set null`，仅作资料页「由小福协助创建」展示，不授予任何管理权限）。新增 `POST /api/v1/agents/primary/ensure`：事务内锁当前用户行后查询主 Bot 记录，已存在（含已停用 `enabled=false`）原样返回绝不新建；不存在才创建默认名「小福」（可改）、默认主 Bot 形象色板与预置欢迎引导的普通 `agents` + `actors` 行并标记 `is_primary=true`，同时仅为该用户写入一次会话 `pinnedAt` 偏好（之后用户取消置顶不再强行改回）。首次进入工作区前端自动调用一次 `ensure`；主 Bot 停用后只显示「重新启用主智能体」按钮，不自动复活。主 Bot 系统提示由**服务端固定拼接一段管家边界说明**（澄清需求、优先推荐内置模板、不编造工具、不代替用户发消息）+ 用户自定义补充段。
 - [x] **MS7-02 主 Bot 私聊专属 `propose_agent` 工具与提案表**：新增 `agent_proposals` 表（`id`、`ownerId`、`sourceRunId`、`sourceMessageId`、`payload jsonb`、`status`（`pending`/`accepted`/`dismissed`/`expired`）、`createdAgentId` 可空、24 小时过期时间、幂等唯一键 `(sourceRunId, proposalHash)` 等）。`propose_agent` 工具参数经严格 Zod 校验：`name` ≤20 字、`description` ≤120 字、`instructions` ≤2000 字、`model`（或 `modelConnectionId` + 模型名）必须属于服务端 `AGENT_MODELS` 已配置公共目录或当前用户本人已启用的 `model_connections`（提案保存解析后的 `modelConnectionId` 与 `apiProtocol`），`templateId` 可关联内置模板、`toolNames` 必须全部属于服务端 `agentToolPermissions` 白名单（初期仅文本统计，拒绝编造工具名）、`starterPrompt` 首条任务建议 ≤500 字。**工具执行只写入 `agent_proposals`（状态 `pending`），绝不写 `agents`/`actors`/`agent_tool_permissions` 表，也不触发任何新 run**。工具装配在 Worker/服务端硬控制：仅当 Bot 为 `is_primary=true` 且会话为该主 Bot 与其拥有者的一对一私聊时才注入工具列表；群聊、其他成员的私聊、非主 Bot 一律不注入，提示词要求也拿不到。
 - [x] **MS7-03 提案确认、调整、忽略与新 Bot 首任务草稿**：新增 `POST /api/v1/agent-proposals/:id/accept`（事务内校验提案属于当前认证用户且 `ownerId` 匹配、状态 `pending` 且未过期；重新校验模型候选（管理员 `AGENT_MODELS` 公共目录或归属当前用户的已启用 `model_connections`，提案带 `modelConnectionId` 时随提案一并校验 `connection.ownerId === ownerId` 并保留其 `apiProtocol`）与 `toolNames` 服务端白名单；原子将提案条件更新为 `accepted` 防并发重复创建；直接复用现有 `createAgentDirectory.create` 的人类创建事务与每用户 100 个配额行锁建立普通平级 Bot，写入 `createdByAgentId` 为提案来源主 Bot）与 `POST .../dismiss`。前端扩展 run 摘要查询返回 `proposals`（含提案状态与创建后 Bot 名），在主 Bot 回复消息下方沿用 `AgentToolSummary` 式挂载渲染原创 `AgentProposalCard`：展示自动分配的原创几何造型与色板头像预览、名称、一句话职责、模型中文标签、人设摘要（可展开）、基于模板标识与「拟开启工具」勾选清单（默认仅安全只读项，未授权工具不可选）。提供三个真实可用按钮：「确认创建」（一键按默认提案创建）、「调整后再建」（带入现有创建/编辑表单由用户修改后走原创建流程并关闭提案）、「忽略」（调 `dismiss` 持久化状态，刷新后不再显示为可操作）。`accepted` 卡片展示「已创建 · 去私聊」并幂等打开新 Bot 私聊；创建成功后把提案 `starterPrompt` 写入**新 Bot 私聊的本地输入框草稿**（`drafts[conversationId]`），由用户点击「发送」才真正发起 run，绝不后台自动消耗模型调用。
-- [ ] **MS7-04 无模型确定性降级、测试与文档**：服务端 `AGENT_MODELS` 无可用模型时，主 Bot 私聊展示确定性中文欢迎卡（说明尚未配置模型、指引管理员查看模型配置说明）+ 内置模板推荐按钮 + 「手动创建智能体」入口，用户不依赖 LLM 也能经模板一键创建 Bot；主 Bot 私聊输入框在无模型时沿用现有中文禁用提示。补齐测试：每用户主 Bot 终身唯一与停用不复活、`ensure` 并发多请求幂等返回同一记录、首次自动置顶仅一次、普通 Bot/群聊/非本人私聊均不装配 `propose_agent`、非提案 `ownerId` 读取或确认返回 403/404、过期/忽略后确认拒绝、`model`/`toolNames` 非白名单参数拒绝、并发/重复 `accept` 只创建一个新 Bot、确认创建后新 Bot `starterPrompt` 只进草稿且未发送前 `agent_runs` 无新增记录、无模型降级路径 E2E、主 Bot 改名/自定义头像与普通 Bot 无差异；新增 ADR 记录主 Bot 平级身份、两段式提案创建与工具白名单隔离边界，更新 README。
+- [x] **MS7-04 无模型确定性降级、测试与文档**：服务端 `AGENT_MODELS` 无可用模型时，主 Bot 私聊展示确定性中文欢迎卡（说明尚未配置模型、指引管理员查看模型配置说明）+ 内置模板推荐按钮 + 「手动创建智能体」入口，用户不依赖 LLM 也能经模板一键创建 Bot；主 Bot 私聊输入框在无模型时沿用现有中文禁用提示。补齐测试：每用户主 Bot 终身唯一与停用不复活、`ensure` 并发多请求幂等返回同一记录、首次自动置顶仅一次、普通 Bot/群聊/非本人私聊均不装配 `propose_agent`、非提案 `ownerId` 读取或确认返回 403/404、过期/忽略后确认拒绝、`model`/`toolNames` 非白名单参数拒绝、并发/重复 `accept` 只创建一个新 Bot、确认创建后新 Bot `starterPrompt` 只进草稿且未发送前 `agent_runs` 无新增记录、无模型降级路径 E2E、主 Bot 改名/自定义头像与普通 Bot 无差异；新增 ADR 记录主 Bot 平级身份、两段式提案创建与工具白名单隔离边界，更新 README。
 
 ### 验收门槛（M7.7）
 
@@ -527,7 +527,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - [x] 在主 Bot 本人私聊中表达「帮我建一个……」意图后，回复下方出现真实的 `AgentProposalCard`；点击「确认创建」一次即生成归本人所有的平级 Bot 并自动打开私聊、预填首条任务草稿；未点发送前数据库无新 Bot 的 `agent_runs`。（MS7-03 已完成并全量验证。）
 - [x] `propose_agent` 在群聊、其他用户私聊、非主 Bot 会话中完全不可用（集成测试证明工具不在 run 允许工具列表且伪造调用被拒绝）；非提案所有者读取/确认/忽略一律拒绝；重复或并发确认只产生一个新 Bot。（MS7-02 覆盖工具隔离，MS7-03 覆盖非所有者 404 与 12 路并发只建一个。）
 - [x] 提案中的模型和工具字段不能绕过 `AGENT_MODELS` 与 `agent_tool_permissions` 白名单；创建出的 Bot 在 `agents` 中只是普通成员（`is_primary=false`），主 Bot 对其无修改/删除/调度特权。（`model`/`toolNames` 白名单由 MS7-02 覆盖；MS7-03 确认接口在创建时重验模型归属与工具白名单并落 `is_primary=false`、`created_by_agent_id` 仅溯源。）
-- [ ] 未配置模型时主 Bot 私聊提供中文可操作模板引导与手动创建入口且可真实建 Bot；全量静态检查、单测、集成、E2E 与构建通过，文档与 ADR 同步。
+- [x] 未配置模型时主 Bot 私聊提供中文可操作模板引导与手动创建入口且可真实建 Bot；全量静态检查、单测、集成、E2E 与构建通过，文档与 ADR 同步。（MS7-04 已完成并全量验证，汇总 ADR 见 [ADR 0013](./docs/adr/0013-m7-7-primary-bot-and-proposal-summary.md)。）
 
 ### MS7-01 验证记录（2026-12-29）
 
@@ -583,6 +583,20 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
   - 集成 `bun run test:integration` **86 项全部通过（1600 断言）**，新增 `tests/integration/proposal-accept.integration.test.ts` 3 项（① 12 路并发 `accept` 只 1 个 `created:true` 且同 `agent.id`、重复请求幂等回放、非本人 GET/accept/dismiss 全 404、新 Bot `is_primary=false` 且 `created_by_agent_id` 指来源主 Bot、头像色板与提案预览一致、`apiProtocol` 保留、`text_stats` 权限按勾选子集且非白名单工具忽略、新 Bot 0 run 0 message、run 摘要带 `proposals` 含状态与创建后 Bot 名、已接受后再忽略 409；② 过期提案 GET 即显示 `expired`、`accept` 409 `PROPOSAL_EXPIRED` 且库内持久化 `expired` 零建 Bot、`dismiss` 200 与重复 dismiss 幂等、忽略后 accept 409 零建 Bot；③ 建提案后连接停用 → accept 400 `PROPOSAL_MODEL_NOT_ALLOWED` 仍 pending 零建 Bot、重新启用后 accept 200 成功、连接删除后 accept 400、SQL 篡改 `toolNames` 为 `["propose_agent"]` 后 accept 400 `PROPOSAL_TOOL_NOT_ALLOWED`、空目录模型提案 rejected 后仍 pending）。
   - E2E `bun run test:e2e` **20 项全部通过（2.4 分钟）**，新增 `tests/e2e/proposal-card.spec.ts`：本机回环 OpenAI Chat SSE 桩返回真实 `propose_agent` 工具调用 → 主 Bot 私聊真实产出提案 → 卡片展示造型/色板/人设/工具勾选 → 「忽略」后卡片转 `dismissed` 且刷新后不可操作 → 「调整后再建」带入预填表单改名保存后卡片关闭、新 Bot 私聊打开且草稿等于 `starterPrompt`、新 Bot 0 run → 「确认创建」自动打开新 Bot 私聊、草稿等于 `starterPrompt`、新 Bot `is_primary=false`、`created_by_agent_id` 指来源主 Bot、`text_stats` 权限符合勾选、发送前 0 run → 回到主 Bot 点「已创建 · 去私聊」幂等打开同一私聊 → 用户点「发送」后才产生第 1 个 run 并收到桩回复，且新 Bot 的模型请求中**不含** `propose_agent` 工具定义。
   - 未执行 GitHub CI（未 commit / 未 push）；MS7-04（无模型确定性降级欢迎卡与 M7.7 汇总 ADR）尚未实现。
+
+### MS7-04 验证记录（2026-12-29）
+
+- **无模型占位语义**：协议新增 `noModelAgentModel`（`{ provider: "mock", model: "local" }`）与 `isNoModelAgentModel`（`packages/protocol/src/agent.ts`）。占位选择表示「该 Bot 尚无可用模型」，Worker 对它明确拒绝（`MODEL_CONNECTION_UNAVAILABLE`），绝不向外部服务发请求。
+- **服务端放行规则**（`apps/server/src/agent-routes.ts` `normalizeModel`）：先按既有逻辑匹配服务端模型目录或本人连接；**匹配不上**且选择为占位模型时，仅当拥有者确实没有任何可用模型（无非 mock 的平台目录项、无启用的本人连接）才接受占位，否则返回 400 `INVALID_INPUT`。绝不把用户显式选择的非法模型静默降级为占位。
+- **客户端判定**（`apps/web/src/features/im/agent-model-label.ts` `isAgentModelUsable`）：以「该 Bot 的模型能否解析到服务端目录项或本人启用的连接」为准，而不是模型字符串本身——因此测试环境目录中的 `mock/local` 仍被视为可用模型，不会误触发降级，判定与服务端规则一致。
+- **确定性欢迎卡**（新增 `apps/web/src/features/im/no-model-notice.tsx`）：主 Bot 私聊（以及任何无可用模型的 Bot）出现中文欢迎卡，含「尚未配置模型」说明、指向「设置 → 模型与密钥」的链接、5 个内置模板的一键创建按钮、「手动创建智能体」入口与创建结果提示；输入框禁用并显示中文原因「尚未配置模型，暂不能发送消息」。`CustomBotDialog` 新增 `allowNoModel`：无模型时允许用占位模型保存，并提示稍后再选模型。
+- **测试**：
+  - 集成 `tests/integration/ms7-04-no-model.integration.test.ts` 3 项（① 无模型拥有者可手动创建与按模板创建 Bot（均为普通平级身份、占位模型、`text_stats` 未开启），显式非法模型仍 400；② 拥有者一旦有可用模型，占位选择被拒绝而真实模型可创建；③ 主 Bot 在无模型时使用占位模型，改名/换造型/换色板/上传自定义头像/改简介均生效且 `is_primary` 不变，对普通 Bot 执行相同编辑后记录字段集合一致（差异仅主 Bot 预置的 `quickPrompts`））。
+  - E2E `tests/e2e/no-model-degradation.spec.ts`：以 Playwright 路由拦截模拟「服务端无任何可用模型」的真实响应（目录为空、Bot 为占位模型），断言欢迎卡与设置指引可见、输入框禁用且提示中文原因、内置模板一键创建成功、手动创建入口可保存并落库，全程 0 `pageerror`。
+  - MS7-04 清单其余项（主 Bot 终身唯一与停用不复活、`ensure` 并发幂等、首次自动置顶仅一次、`propose_agent` 在群聊/他人私聊/非主 Bot 不可用、非提案所有者拒绝、过期/忽略后确认拒绝、模型与工具白名单、并发/重复确认只建一个、首任务只进草稿）分别由 MS7-01～MS7-03 的集成与 E2E 覆盖，未重复造用例。
+- **顺带修复**：`agent-templates` E2E 曾因占位判定顺序错误（把目录中真实可用的 `mock/local` 当成占位拒绝）失败，已把判定改为「先匹配目录，匹配不上才按占位处理」，该用例恢复通过。
+- **真实全量结果（2026-12-29）**：`bun run typecheck`、`bun run lint`（0 警告）、`bun run format:check`、`bun run build` 全部通过；单测 **67 项（4631 断言）**、集成 **89 项（1640 断言）**、Playwright E2E **21 项（2.5 分钟）**全部通过。新增汇总 ADR [ADR 0013](./docs/adr/0013-m7-7-primary-bot-and-proposal-summary.md)。
+- 未执行 GitHub CI（未 commit / 未 push）。
 
 ## 15. 每周工作与跟踪方式
 

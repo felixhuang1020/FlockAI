@@ -62,6 +62,7 @@ import {
   useAgentRuns,
 } from "./agent-runs"
 import { formatFileSize } from "./attachment-gallery"
+import { isAgentModelUsable } from "./agent-model-label"
 import { AgentProposalCard } from "./agent-proposal-card"
 import { type LocalMessage, useChatState } from "./chat-state"
 import {
@@ -73,6 +74,7 @@ import {
 } from "./emoji-data"
 import { GroupDetailPanel } from "./group-detail-panel"
 import { useAgentDirectoryQuery } from "./group-controls"
+import { NoModelNoticeCard } from "./no-model-notice"
 import {
   applyReactionEvent,
   catchUp,
@@ -226,10 +228,22 @@ export function MessageTimeline({
     },
   })
   const runQuery = useAgentRuns(id, !!agent || !!group)
-  const directory = useAgentDirectoryQuery(!!group)
+  const directory = useAgentDirectoryQuery(!!group || !!agent)
   const ownedAgentIds = new Set(
     (directory.data?.items ?? []).map((item) => item.id),
   )
+  const peerAgentRecord = agent
+    ? (directory.data?.items ?? []).find((item) => item.id === agent.id)
+    : undefined
+  // A bot whose model no longer resolves cannot run: the worker refuses the
+  // placeholder selection, so the composer must not pretend it can send.
+  const agentHasNoModel =
+    !!peerAgentRecord &&
+    !isAgentModelUsable(
+      peerAgentRecord.model,
+      directory.data?.models ?? [],
+      directory.data?.connections ?? [],
+    )
   const groupAgents =
     group?.members.flatMap((member) =>
       member.agent ? [{ ...member.agent, name: member.name }] : [],
@@ -754,7 +768,8 @@ export function MessageTimeline({
       (!text && !pendingFiles.length) ||
       pendingFiles.some((item) => item.state !== "ready") ||
       !history.isSuccess ||
-      agent?.enabled === false
+      agent?.enabled === false ||
+      agentHasNoModel
     )
       return
     follow.current = true
@@ -1706,6 +1721,13 @@ export function MessageTimeline({
                   )}
                 </li>
               ))}
+              {agentHasNoModel ? (
+                <li className="ml-0 flex flex-col gap-2 sm:ml-12">
+                  <NoModelNoticeCard
+                    variant={agent?.isPrimary ? "primary" : "agent"}
+                  />
+                </li>
+              ) : null}
             </ol>
             {agent?.enabled &&
             agent.quickPrompts?.length &&
@@ -1910,6 +1932,22 @@ export function MessageTimeline({
       )}
 
       <div className="liquid-chrome z-10 shrink-0 border-t border-line px-3 pt-2.5 pb-2.5 sm:px-4">
+        {agentHasNoModel && (
+          <div
+            role="status"
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-mint px-3 py-2 text-xs text-ink"
+          >
+            <span>{zhCN.noModel.inputDisabled}</span>
+            <Button
+              asChild
+              type="button"
+              size="sm"
+              className="motion-press rounded-lg"
+            >
+              <a href="/settings?tab=models">{zhCN.noModel.openSettings}</a>
+            </Button>
+          </div>
+        )}
         {agent && !agent.enabled && agent.isPrimary && (
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-mint px-3 py-2 text-xs text-ink">
             <span>{zhCN.message.inputDisabledArchived}</span>
@@ -2367,7 +2405,7 @@ export function MessageTimeline({
                 name="message"
                 rows={1}
                 maxLength={4000}
-                disabled={agent?.enabled === false}
+                disabled={agent?.enabled === false || agentHasNoModel}
                 value={draft}
                 onKeyDown={handleComposerKeyDown}
                 onPaste={(event) => {
@@ -2411,7 +2449,9 @@ export function MessageTimeline({
                 placeholder={
                   agent?.enabled === false
                     ? zhCN.message.inputDisabledArchived
-                    : zhCN.message.composerPlaceholder
+                    : agentHasNoModel
+                      ? zhCN.noModel.inputDisabled
+                      : zhCN.message.composerPlaceholder
                 }
                 className="max-h-40 min-h-7 w-full resize-none bg-transparent px-1.5 text-[15px] leading-7 text-ink outline-none placeholder:text-subtle"
               />
@@ -2446,7 +2486,8 @@ export function MessageTimeline({
                 !history.isSuccess ||
                 (!draft.trim() && !pendingFiles.length) ||
                 pendingFiles.some((item) => item.state !== "ready") ||
-                agent?.enabled === false
+                agent?.enabled === false ||
+                agentHasNoModel
               }
             >
               <IconSendNote className="size-5" />

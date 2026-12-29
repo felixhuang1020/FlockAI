@@ -7,6 +7,7 @@ import type {
   AgentSettings,
   BotTemplate,
 } from "@flockai/protocol"
+import { noModelAgentModel } from "@flockai/protocol"
 import {
   type agentDirectory,
   changeMember,
@@ -338,6 +339,7 @@ export function CustomBotDialog({
   prefill,
   models,
   connections,
+  allowNoModel = false,
   onClose,
   onSaved,
 }: {
@@ -346,6 +348,8 @@ export function CustomBotDialog({
   prefill?: PrefillBotDraft
   models: HubModels
   connections: HubConnections
+  /** Allow creating the bot before any model is configured. */
+  allowNoModel?: boolean
   onClose: () => void
   onSaved?: (
     saved: Awaited<ReturnType<typeof saveAgent>>,
@@ -406,11 +410,14 @@ export function CustomBotDialog({
     ...enabledConnections.map((item) => `conn:${item.id}`),
   ]
   const hasModels = models.length > 0 || enabledConnections.length > 0
+  const canSave = hasModels || allowNoModel
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
-    const model = modelFromSelectValue(modelValue, models, enabledConnections)
+    const model =
+      modelFromSelectValue(modelValue, models, enabledConnections) ??
+      (allowNoModel && !hasModels ? noModelAgentModel : undefined)
     if (!model || !name.trim()) {
       setError(templateErrorMessage("INVALID_INPUT"))
       return
@@ -729,7 +736,9 @@ export function CustomBotDialog({
 
             {!hasModels && (
               <p className="text-xs text-subtle">
-                {zhCN.templates.noModelInDialog}{" "}
+                {allowNoModel
+                  ? zhCN.noModel.manualCreateHint
+                  : zhCN.templates.noModelInDialog}{" "}
                 <a
                   href="/settings?tab=models"
                   className="text-brand-text underline"
@@ -748,7 +757,12 @@ export function CustomBotDialog({
                 type="submit"
                 size="sm"
                 className="rounded-lg"
-                disabled={busy || !hasModels || !name.trim() || !modelValue}
+                disabled={
+                  busy ||
+                  !canSave ||
+                  !name.trim() ||
+                  (!modelValue && !(allowNoModel && !hasModels))
+                }
               >
                 {busy ? zhCN.models.saving : zhCN.agents.saveLabel}
               </Button>

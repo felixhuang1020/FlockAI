@@ -786,6 +786,25 @@ export const zhCNData = {
     deactivate: "停用",
     createdByAgentLabel: "由小福协助创建",
   },
+  noModel: {
+    title: "尚未配置模型",
+    primaryTitle: "小福暂时无法生成回复",
+    primaryDesc:
+      "还没有为小福选定可用模型，因此暂时不能对话。你仍然可以先创建自己的智能体，配置模型后即可使用。",
+    agentDesc: "这个智能体还没有可用的模型，暂时无法生成回复。",
+    guideText:
+      "请先在「设置 → 模型与密钥」添加模型连接，再在「智能体」页面为该智能体选择模型。",
+    openSettings: "前往模型与密钥设置",
+    templateTitle: "推荐模板",
+    templateHint: "无需模型即可先按模板创建智能体。",
+    useTemplate: "创建「{name}」",
+    manualCreate: "手动创建智能体",
+    manualCreateHint: "填写名称与职责，之后再选择模型。",
+    created: "已创建「{name}」，可在「智能体」页面为它选择模型。",
+    creating: "正在创建…",
+    inputDisabled: "尚未配置模型，暂不能发送消息",
+    createFailed: "创建失败，请稍后重试。",
+  },
   language: {
     title: "语言",
     desc: "选择界面显示语言，设置保存在本设备并立即生效。",

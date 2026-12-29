@@ -833,6 +833,26 @@ export const enData: LocaleDictionary = {
     deactivate: "Deactivate",
     createdByAgentLabel: "Created with Xiao Fu",
   },
+  noModel: {
+    title: "No model configured",
+    primaryTitle: "Xiao Fu cannot generate replies yet",
+    primaryDesc:
+      "No usable model is selected for Xiao Fu, so chatting is unavailable for now. You can still create your own bots first and use them once a model is configured.",
+    agentDesc:
+      "This bot has no usable model yet, so it cannot generate replies.",
+    guideText:
+      "Add a model connection in Settings, then pick a model for this bot on the Agents page.",
+    openSettings: "Open Models & Keys",
+    templateTitle: "Recommended templates",
+    templateHint: "Create a bot from a template without any model.",
+    useTemplate: "Create “{name}”",
+    manualCreate: "Create a bot manually",
+    manualCreateHint: "Fill in the name and role, then choose a model later.",
+    created: "“{name}” was created. Pick a model for it on the Agents page.",
+    creating: "Creating…",
+    inputDisabled: "No model configured yet, messages cannot be sent",
+    createFailed: "Creation failed. Please try again later.",
+  },
   language: {
     title: "Language",
     desc: "Choose the interface display language. Saved on this device and applied immediately.",

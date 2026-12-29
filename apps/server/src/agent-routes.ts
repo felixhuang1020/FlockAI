@@ -26,6 +26,7 @@ import {
   createBotFromTemplateInputSchema,
   createBotFromTemplateResultSchema,
   findBotTemplate,
+  isNoModelAgentModel,
   platformModelCatalogSchema,
   primaryEnsureResultSchema,
   retryAgentRunSchema,
@@ -70,6 +71,11 @@ export function mountAgentRoutes(
     failure(c, "INVALID_INPUT", "Invalid Agent request", 400)
   const missing = (c: Context<IdentityEnv>) =>
     failure(c, "AGENT_RESOURCE_NOT_FOUND", "Agent resource not found", 404)
+  const ownerHasUsableModel = async (userId: string) => {
+    if (models.some((entry) => entry.provider !== "mock")) return true
+    const connections = await modelConnections.list(userId)
+    return connections.some((connection) => connection.enabled)
+  }
   const normalizeModel = async (
     c: Context<IdentityEnv>,
     selection: AgentModel,
@@ -86,12 +92,21 @@ export function mountAgentRoutes(
         entry.provider === selection.provider &&
         entry.model === selection.model,
     )
-    if (!match) return undefined
-    if (selection.provider === "mock") return selection
-    const apiProtocol =
-      selection.apiProtocol ??
-      (match.provider !== "mock" ? match.apiProtocol : undefined)
-    return apiProtocol ? { ...selection, apiProtocol } : selection
+    if (match) {
+      if (selection.provider === "mock") return selection
+      const apiProtocol =
+        selection.apiProtocol ??
+        (match.provider !== "mock" ? match.apiProtocol : undefined)
+      return apiProtocol ? { ...selection, apiProtocol } : selection
+    }
+    if (isNoModelAgentModel(selection)) {
+      // The placeholder is only accepted while the owner truly has no model,
+      // so creating a bot without any model stays possible but never silently
+      // downgrades an explicit (invalid) selection.
+      if (await ownerHasUsableModel(owner(c))) return undefined
+      return selection
+    }
+    return undefined
   }
 
   const settings = async (c: Context<IdentityEnv>) => {

@@ -3,6 +3,28 @@ import { zhCN } from "../../lib/i18n/zh-cn"
 
 type CatalogModel = AgentModel
 
+/**
+ * A bot can only run when its model still resolves to something usable:
+ * either one of the owner's enabled model connections, or an entry of the
+ * server model catalog. The placeholder used for "no model configured yet"
+ * is deliberately absent from both, so it degrades instead of failing.
+ */
+export function isAgentModelUsable(
+  model: AgentModel | undefined,
+  models: readonly CatalogModel[],
+  connections: readonly ModelConnectionDto[],
+): boolean {
+  if (!model) return false
+  if ("modelConnectionId" in model && model.modelConnectionId)
+    return connections.some(
+      (connection) =>
+        connection.id === model.modelConnectionId && connection.enabled,
+    )
+  return models.some(
+    (entry) => entry.provider === model.provider && entry.model === model.model,
+  )
+}
+
 export function modelDisplayLabel(
   model: AgentModel,
   connections: readonly ModelConnectionDto[],
