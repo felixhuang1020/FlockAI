@@ -389,7 +389,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - **集成测试**：真实 PostgreSQL / Redis 加本地回环 HTTP 桩服务下 `bun run test:integration` **55 项全部通过（810 个断言）**，新增 `tests/integration/model-connections.integration.test.ts` 4 项：① CRUD 密文落库不含明文、API 仅回 `••••` 尾号、仅改标签后原 Key 仍可正常测试调用；② 他人修改/删除/绑定连接全部拒绝（404/400）、协议与供应商不匹配 400、元数据地址与无开关私网地址 400、无主密钥 503、错误密钥 `MODEL_KEY_INVALID`、禁用 `/models` 时 Responses 与 Anthropic Messages 探测回退命中正确路径与鉴权头；③ Worker 使用 `createWorkerModelResolver` 对三种 `apiProtocol` 分别走真实流式 SSE 完成回复并落库为 `completed`（断言精确命中 `/responses`、`/chat/completions`、`/v1/messages` 与对应鉴权头，快照不含 Key 明文），跨归属解密拒绝，连接停用后 run 以 `MODEL_CONNECTION_UNAVAILABLE` 失败，连接被启用 Bot 引用时删除返回 409；④ 归档 Bot 后允许删除连接且测试接口对删除 ID 返回 404。全程未调用任何真实外部模型接口。
 - **E2E**：Playwright 串行 **10 项全部通过（约 1 分钟）**，新增 `tests/e2e/model-connections.spec.ts`（实测 4.2 秒）覆盖：`/settings?tab=models` 深链打开「模型与密钥」标签、表单协议切换更新预览路径、经 Next rewrite 完成「测试并保存」且界面只显示 `••••8877` 不泄露完整 Key、错误密钥显示中文「接口密钥无效或没有访问权限」且不保存、Bot 模型下拉在「我的模型连接」分组中以 `conn:` 选项选中、Bot 私聊经加密连接驱动本地桩 SSE 流式回复显示到时间轴、删除被引用连接显示中文冲突提示。既有 9 项 E2E（含 `agent.spec` 的 `selectOption("0")` 与 mock 模型）全部无回归。
 - **过程中修复并沉淀的规范**：① `node:dns/promises` 最初随 `shared` 根入口被浏览器端 `sdk` 间接引入导致 Turbopack 客户端图报错，已拆分为显式服务端子路径 `@flockai/shared/server-security` 并加单测守卫根入口纯净；② `/settings` 页面树无全局 `QueryClientProvider`，「模型与密钥」面板自带局部 `QueryClientProvider` 隔离。
-- **真实 DeepSeek 在线冒烟（2026-12-29，维护者提供 Key 并授权验证，已完成）**：在本地预览（3000/3001 + Worker）走真实链路验证通过——① 连接测试 `/models` 返回 200，DeepSeek 当前实际返回模型为 `deepseek-flash` 与 `deepseek-v4-pro`（旧名 `deepseek-chat` 未在列表中，表单已补测试返回模型候选下拉与不在列表中文提示）；② 连接经 `POST /api/v1/model-connections` 加密落库后界面只回掩码 `••••eca3`；③ 以「文案润色」模板创建绑定该连接（`openai-chat` 协议）的智能体，发送 1 条润色请求，真实 Worker 解密并调用 DeepSeek 返回 `completed`（`attempt=1`，`inputTokens=262`/`outputTokens=227`），润色正文与修改说明成功落库并在私聊展示；④ 检查 server/worker 日志、本地 `.env` 与 Git 跟踪文件，Key 明文出现次数均为 0。OpenAI/Anthropic 官方接口在线冒烟仍未执行。GitHub CI 未运行（未提交、未推送）。设计细节见 [ADR 0008](./docs/adr/0008-model-connections-byok-and-protocols.md)。
+- **真实 DeepSeek 在线冒烟（2026-12-29，维护者提供 Key 并授权验证，已完成）**：在本地预览（3000/3001 + Worker）走真实链路验证通过——① 连接测试 `/models` 返回 200，DeepSeek 当前实际返回模型为 `deepseek-flash` 与 `deepseek-v4-pro`（旧名 `deepseek-chat` 未在列表中，表单已补测试返回模型候选下拉与不在列表中文提示）；② 连接经 `POST /api/v1/model-connections` 加密落库后界面只回掩码 `••••eca3`；③ 以「文案润色」模板创建绑定该连接（`openai-chat` 协议）的智能体，发送 1 条润色请求，真实 Worker 解密并调用 DeepSeek 返回 `completed`（`attempt=1`，`inputTokens=262`/`outputTokens=227`），润色正文与修改说明成功落库并在私聊展示；④ 检查 server/worker 日志、本地 `.env` 与 Git 跟踪文件，Key 明文出现次数均为 0。OpenAI/Anthropic 官方接口在线冒烟仍未执行。本条提交本身未触发 CI，同一份代码已在后续提交的 CI 上通过（[CI #52499020709](https://github.com/felixhuang1020/FlockAI/actions/runs/52499020709)、[CI #52513512150](https://github.com/felixhuang1020/FlockAI/actions/runs/52513512150)）。设计细节见 [ADR 0008](./docs/adr/0008-model-connections-byok-and-protocols.md)。
 
 ### MS6-01 验证记录（2026-12-29）
 
@@ -410,7 +410,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - **单测**：`bun run test` **52 项通过（1020 断言）**。新增 `tests/unit/agent-profile.test.ts`（8 造型路径唯一、10 色板完整合法、`agentProfileCopy` 纯中文禁用词门禁、多技能预算截断最多 3 项无乱码、**执行器实测技能提及 `text_stats` 未授权时 `startTool` 零调用而授权后正常执行**），连同 Codex 的 `boundedPlaybooks` 字节预算断言一并通过。
 - **集成**：`bun run test:integration` **62 项通过（952 断言）**。新增 `tests/integration/agent-profiles.integration.test.ts` 3 项（连续 10 次自动分配造型配色对两两不同；工具授权持久化与省略 `skills` 时保留技能、非所有者 404；真实上传 PNG 到 RustFS 绑定后私聊/群成员 DTO 返回头像 URL 与颜色、他人附件绑定拒绝、群成员下载 302 匿名 401），连同 Codex 的 MS6-02 集成用例（超 3 技能 400、外来头像绑定 400、孤儿保护）全部通过。
 - **E2E**：`bun run test:e2e` **12 项全部通过（1.2 分钟）**。新增 `tests/e2e/agent-profile.spec.ts`（3.0 秒）覆盖三标签且无「记忆」按钮、抽屉内换造型「晶体」配色「峡湾」改职责加满 3 技能保存、头像上传图片真实加载后移除、工具确认授权/取消实时写库、会话偏好置顶持久化；连同 Codex 在 `agent-templates.spec.ts` 补充的详情抽屉与置顶断言，既有全部用例无回归。
-- **未执行**：MS6-02 本轮未新增真实付费模型调用（MS6-00 已做过 DeepSeek 真实链路验证）；远端 GitHub CI 未运行（未提交、未推送）。
+- **未执行**：MS6-02 本轮未新增真实付费模型调用（MS6-00 已做过 DeepSeek 真实链路验证）；本条提交未触发远端 CI，同一份代码已在后续提交的 CI 上通过（[CI #52499020709](https://github.com/felixhuang1020/FlockAI/actions/runs/52499020709)、[CI #52513512150](https://github.com/felixhuang1020/FlockAI/actions/runs/52513512150)）。
 
 ### MS6-03 验证记录（2026-12-29）
 
@@ -506,7 +506,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
 - 集成 `bun run test:integration` **78 项全部通过（1287 断言）**（新增 `m7-6-closure.integration.test.ts` 4 项）。注：首次单独运行调试时 `/models` 5xx + 探测 5xx 按 `connection-test.ts` 既有 `classifyStatus` 规则映射为 `MODEL_TEST_FAILED`（端点可达但返回错误），网络拒绝连接才映射 `MODEL_ENDPOINT_UNREACHABLE`，测试矩阵已按真实分类规则同时覆盖两类码。
 - E2E `bun run test:e2e` **18 项全部通过（2.2 分钟）**（新增 `tests/e2e/m7-6-closure.spec.ts` 2 项，既有 16 项全部通过，验证 `Workspace` 导航修复零回归）。
 - 迁移状态：M7.6 全部迁移为 `0011`（`model_connections`）、`0012`（`agents` 资料列）与 `0013`（群头像与群权限策略，MS6-05），共 14 条迁移均已应用到开发库与隔离测试库，未修改任何已应用迁移。
-- **未执行项与边界说明**：未运行 GitHub CI（按维护者规则未 `git commit`、未 `git push`、未打版本标签）；OpenAI/Anthropic 官方在线冒烟未执行（此前已完成维护者授权的一次 DeepSeek `openai-chat` 真实在线冒烟）；正式 `LICENSE` 仍未添加，`v0.4.1` 发布仍待维护者视觉评审、许可证决定与明确发布批准。
+- **未执行项与边界说明**：本条提交未触发 GitHub CI（提交时尚未推送），同一份代码已在后续提交的 CI 上通过（[CI #52499020709](https://github.com/felixhuang1020/FlockAI/actions/runs/52499020709)、[CI #52513512150](https://github.com/felixhuang1020/FlockAI/actions/runs/52513512150)）；OpenAI/Anthropic 官方在线冒烟未执行（此前已完成维护者授权的一次 DeepSeek `openai-chat` 真实在线冒烟）；正式 `LICENSE` 仍未添加，`v0.4.1` 发布仍待维护者视觉评审、许可证决定与明确发布批准。
 
 ## 14. M7.7 — 主智能体（管家）与对话式提案建 Bot（目标 v0.4.2）
 
@@ -543,7 +543,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
   - 单测 `bun run test` **65 项全部通过（4389 断言）**，新增 `tests/unit/ms7-01-primary.test.ts`（管家提示固定边界与不可覆盖顺序、普通 Bot 不含管家段、预置常量与协议 schema 校验）。
   - 集成 `bun run test:integration` **80 项全部通过（1393 断言）**，新增 `tests/integration/primary-bot.integration.test.ts` 2 项（① 12 路并发 `ensure` 只 1 个 `created:true` 且同 `agent.id`/`conversationId`、预置欢迎语 1 条且 `agent_runs=0`、首次置顶与用户取消后不再置顶、停用后两次 `ensure` 均不复活仍同一 ID、数据库层插入第二条主 Bot 触发 23505、他人 enable 404 本人 enable 200、普通设置改名换头像后 `isPrimary` 不变、`created_by_agent_id` SET NULL 约束与只溯源不授权；② 真实 Worker + `MockLanguageModelV4` 的 `doStreamCalls` 断言主 Bot 模型收到的 `system` 以 `PRIMARY_STEWARD_PROMPT` 开头且含用户改过的自定义补充段、快照 `isPrimary=true`，普通 Bot `system` 以自身人设开头无管家段且快照 `isPrimary=false`）。
   - E2E `bun run test:e2e` **19 项全部通过（2.4 分钟）**，新增 `tests/e2e/primary-bot.spec.ts`（首次进入自动出现已置顶「小福」私聊与欢迎语、取消置顶刷新后保持取消、一级页弹窗改名「小福管家」且徽标保留、一级页停用后卡片只剩 1 个按钮、刷新后仍停用不重复且私聊内点击「重新启用主智能体」恢复输入、再次停用后一级页按钮重新启用并恢复原卡片动作、全程 0 `pageerror`）。同步将 `agent.spec.ts` 原先按 `items[0]` 取目录首个 Bot 的脆弱写法改为按测试创建名称「测试助手」精确查找以适配目录中新增常驻主 Bot，其余 17 项既有 E2E 全部无回归。
-  - 未执行 GitHub CI（未 commit / 未 push）；MS7-03～MS7-04 尚未实现（提案确认卡、accept/dismiss 接口与无模型降级卡不在本次范围）。
+  - 本条提交未触发 GitHub CI，同一份代码已在后续提交的 CI 上通过（[CI #52499020709](https://github.com/felixhuang1020/FlockAI/actions/runs/52499020709)、[CI #52513512150](https://github.com/felixhuang1020/FlockAI/actions/runs/52513512150)）；MS7-03～MS7-04 尚未实现（提案确认卡、accept/dismiss 接口与无模型降级卡不在本次范围）。
 
 ### MS7-02 验证记录（2026-12-29）
 
@@ -556,7 +556,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
   - `typecheck`、`lint`（0 警告，227 文件）、`format:check`（227 文件）、`build` 全通过；`db:generate` 无漂移。
   - 单测 `bun run test` **67 项全部通过（4407 断言）**，新增 `tests/unit/propose-agent.test.ts`（入参长度/必填/额外字段拦截、工具不进默认注册表且默认 `resolveAllowedTools` 不授予、`proposalAllowedToolNames` 均在真实注册表、工厂定义与中文标签）。
   - 集成 `bun run test:integration` **83 项全部通过（1475 断言）**，新增 `tests/integration/propose-agent.integration.test.ts` 3 项（① 主 Bot 本人私聊真实 Worker 工具循环：模型 tools 含 `propose_agent` 且 `run.allowedTools` 含之，模型发起工具调用后只写 1 条 `pending` 提案（字段、`payload.model` 解析出的 BYOK `modelConnectionId`/`apiProtocol`、24h 过期、hash 全对），`agents`/`actors`/`agent_tool_permissions` 行数前后不变、等待后用户 run 总数仍为 1，`tool_executions` 审计为 completed；② 严格门禁矩阵：普通 Bot 私聊快照不含且 SQL 篡改快照 `allowed_tools` 后 `startTool` 返回 undefined、直接调执行器 `PROPOSAL_FORBIDDEN` 零落库；主 Bot 群聊 run 同样不含且篡改后拒绝；他人与主 Bot 的 SQL 构造直聊对判 `eligible:false`；quick 模式无工具；③ 参数白名单矩阵：含编造 `shell_exec` 或塞 `propose_agent` 进 `toolNames`、跨用户连接/停用本人连接/未知模型拒绝、无效模板拒绝、四类超长拒绝均零落库，目录模型名与本人 BYOK 模型名解析回填 `apiProtocol`/`modelConnectionId`，同 run 相同内容哈希幂等返回同一 `proposalId`、不同提案共存两行，全程未新建任何 Bot）。
-  - E2E `bun run test:e2e` **19 项全部通过（2.2 分钟）**，全部既有用例无回归。前端提案确认卡片尚未实现（属 MS7-03），本次验证以数据库、Worker 工具循环与快照断言为准。未执行 GitHub CI（未 commit / 未 push）。
+  - E2E `bun run test:e2e` **19 项全部通过（2.2 分钟）**，全部既有用例无回归。前端提案确认卡片尚未实现（属 MS7-03），本次验证以数据库、Worker 工具循环与快照断言为准。本条提交未触发 GitHub CI，同一份代码已在后续提交的 CI 上通过（[CI #52499020709](https://github.com/felixhuang1020/FlockAI/actions/runs/52499020709)、[CI #52513512150](https://github.com/felixhuang1020/FlockAI/actions/runs/52513512150)）。
 
 ### MS7-03 验证记录（2026-12-29）
 
@@ -582,7 +582,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
   - 单测 `bun run test` **67 项全部通过（4554 断言）**。
   - 集成 `bun run test:integration` **86 项全部通过（1600 断言）**，新增 `tests/integration/proposal-accept.integration.test.ts` 3 项（① 12 路并发 `accept` 只 1 个 `created:true` 且同 `agent.id`、重复请求幂等回放、非本人 GET/accept/dismiss 全 404、新 Bot `is_primary=false` 且 `created_by_agent_id` 指来源主 Bot、头像色板与提案预览一致、`apiProtocol` 保留、`text_stats` 权限按勾选子集且非白名单工具忽略、新 Bot 0 run 0 message、run 摘要带 `proposals` 含状态与创建后 Bot 名、已接受后再忽略 409；② 过期提案 GET 即显示 `expired`、`accept` 409 `PROPOSAL_EXPIRED` 且库内持久化 `expired` 零建 Bot、`dismiss` 200 与重复 dismiss 幂等、忽略后 accept 409 零建 Bot；③ 建提案后连接停用 → accept 400 `PROPOSAL_MODEL_NOT_ALLOWED` 仍 pending 零建 Bot、重新启用后 accept 200 成功、连接删除后 accept 400、SQL 篡改 `toolNames` 为 `["propose_agent"]` 后 accept 400 `PROPOSAL_TOOL_NOT_ALLOWED`、空目录模型提案 rejected 后仍 pending）。
   - E2E `bun run test:e2e` **20 项全部通过（2.4 分钟）**，新增 `tests/e2e/proposal-card.spec.ts`：本机回环 OpenAI Chat SSE 桩返回真实 `propose_agent` 工具调用 → 主 Bot 私聊真实产出提案 → 卡片展示造型/色板/人设/工具勾选 → 「忽略」后卡片转 `dismissed` 且刷新后不可操作 → 「调整后再建」带入预填表单改名保存后卡片关闭、新 Bot 私聊打开且草稿等于 `starterPrompt`、新 Bot 0 run → 「确认创建」自动打开新 Bot 私聊、草稿等于 `starterPrompt`、新 Bot `is_primary=false`、`created_by_agent_id` 指来源主 Bot、`text_stats` 权限符合勾选、发送前 0 run → 回到主 Bot 点「已创建 · 去私聊」幂等打开同一私聊 → 用户点「发送」后才产生第 1 个 run 并收到桩回复，且新 Bot 的模型请求中**不含** `propose_agent` 工具定义。
-  - 未执行 GitHub CI（未 commit / 未 push）；MS7-04（无模型确定性降级欢迎卡与 M7.7 汇总 ADR）尚未实现。
+  - 本条提交未触发 GitHub CI，同一份代码已在后续提交的 CI 上通过（[CI #52499020709](https://github.com/felixhuang1020/FlockAI/actions/runs/52499020709)、[CI #52513512150](https://github.com/felixhuang1020/FlockAI/actions/runs/52513512150)）；MS7-04（无模型确定性降级欢迎卡与 M7.7 汇总 ADR）尚未实现。
 
 ### MS7-04 验证记录（2026-12-29）
 
@@ -596,7 +596,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
   - MS7-04 清单其余项（主 Bot 终身唯一与停用不复活、`ensure` 并发幂等、首次自动置顶仅一次、`propose_agent` 在群聊/他人私聊/非主 Bot 不可用、非提案所有者拒绝、过期/忽略后确认拒绝、模型与工具白名单、并发/重复确认只建一个、首任务只进草稿）分别由 MS7-01～MS7-03 的集成与 E2E 覆盖，未重复造用例。
 - **顺带修复**：`agent-templates` E2E 曾因占位判定顺序错误（把目录中真实可用的 `mock/local` 当成占位拒绝）失败，已把判定改为「先匹配目录，匹配不上才按占位处理」，该用例恢复通过。
 - **真实全量结果（2026-12-29）**：`bun run typecheck`、`bun run lint`（0 警告）、`bun run format:check`、`bun run build` 全部通过；单测 **67 项（4631 断言）**、集成 **89 项（1640 断言）**、Playwright E2E **21 项（2.5 分钟）**全部通过。新增汇总 ADR [ADR 0013](./docs/adr/0013-m7-7-primary-bot-and-proposal-summary.md)。
-- 未执行 GitHub CI（未 commit / 未 push）。
+- GitHub CI 已在该提交上运行通过（[CI #52513512150](https://github.com/felixhuang1020/FlockAI/actions/runs/52513512150)，1m27s）。
 
 ## 15. 每周工作与跟踪方式
 
@@ -659,7 +659,7 @@ FlockAI 的第一版目标是让真人与 AI Agent 在同一个即时通信平�
   2. **人设历史时间格式**：原先使用 `toLocaleString()`（跟随浏览器语言、可能出现 12 小时制），改为复用站内统一的 `formatActivityLabel`（今天 `HH:mm`、昨天、周几、更早 `YYYY/M/D`），并保留完整时间作为 `title`。
   3. **`ownerDirectBotAccess` 返回字段更名**：原 `enabled` 实际是 `memory_enabled`，与 `agents.enabled`（停用标记）同名易误读，改为 `memoryEnabled`。
   4. 清掉 `no-model-degradation.spec.ts` 的既有未用变量警告，`bun run lint` 现为 0 警告。
-- **未执行项**：未运行 GitHub CI（按规范未 `git commit`、未 `git push`、未打版本标签）；未做真实付费模型在线冒烟（未获额度授权）；`LICENSE` 仍按维护者决定未入库，v0.4.x 发布仍待维护者视觉评审与发布批准。
+- **未执行项**：GitHub CI 已在该提交上运行通过（[CI #52522684945](https://github.com/felixhuang1020/FlockAI/actions/runs/52522684945)，1m35s，含冻结安装、类型/格式/lint 检查、单测、构建、Compose 启动、重复迁移、集成测试与 API 健康检查）；未打版本标签；未做真实付费模型在线冒烟（未获额度授权）；`LICENSE` 仍按维护者决定未入库，v0.4.x 发布仍待维护者视觉评审与发布批准。
 - 后续语义检索优先采用 PostgreSQL + pgvector；本阶段未引入向量依赖，现有少量便签按预算注入。未扩大到 M9、未提交/发布。
 
 ## 17. MVP 之后（均在 M7.5–M7.7 之后评估）
