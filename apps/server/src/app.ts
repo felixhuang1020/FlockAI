@@ -11,7 +11,9 @@ import {
 import { Hono } from "hono"
 import { cors } from "hono/cors"
 import { requestId } from "hono/request-id"
+import type { AttachmentRouteOptions } from "./attachment-routes"
 import type { ImConfig } from "./config"
+import type { ModelConnectionRouteOptions } from "./model-connection-routes"
 import { type IdentityEnv, mountIdentityRoutes } from "./identity-routes"
 import { mountImRoutes } from "./im-routes"
 import type { Realtime } from "./realtime"
@@ -20,10 +22,22 @@ export function createApp(
   appOrigin: string,
   checkDatabase: () => Promise<void>,
   identity?: { auth: Auth; db: Database },
-  messaging?: { im: Im; realtime: Realtime; limits: ImConfig },
+  messaging?: {
+    im: Im
+    realtime: Realtime
+    limits: ImConfig
+    attachments?: AttachmentRouteOptions
+    modelConnections?: ModelConnectionRouteOptions
+  },
 ) {
   const app = new Hono<IdentityEnv>()
   app.use("*", requestId({ headerName: "" }))
+  app.use("*", async (c, next) => {
+    c.header("X-Content-Type-Options", "nosniff")
+    c.header("Referrer-Policy", "no-referrer")
+    c.header("X-Frame-Options", "DENY")
+    await next()
+  })
   const healthCors = cors({ origin: [appOrigin], allowMethods: ["GET"] })
   app.use(healthPath, healthCors)
   app.use(readinessPath, healthCors)

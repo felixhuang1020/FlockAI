@@ -20,3 +20,22 @@ export async function requireCurrentUser() {
     return meSchema.parse(await response.json())
   })
 }
+
+export async function getOptionalCurrentUser() {
+  const cookie = (await cookies()).toString()
+  if (!cookie) return null
+  try {
+    return await withDeadline(5_000, async (signal) => {
+      const response = await fetch(new URL(mePath, internalApiOrigin()), {
+        headers: { Cookie: cookie },
+        cache: "no-store",
+        redirect: "error",
+        signal,
+      })
+      if (!response.ok) return null
+      return meSchema.parse(await response.json())
+    })
+  } catch {
+    return null
+  }
+}

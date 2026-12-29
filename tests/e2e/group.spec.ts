@@ -16,7 +16,7 @@ async function register(page: Page, name: string) {
 
 async function becomeFriends(requester: Page, recipient: Page, name: string) {
   await requester.getByRole("button", { name: "联系人", exact: true }).click()
-  await requester.getByLabel("显示名或 Actor ID").fill(name)
+  await requester.getByLabel("显示名或成员 ID").fill(name)
   await requester.getByRole("button", { name: "搜索", exact: true }).click()
   await requester
     .getByRole("listitem")
@@ -88,7 +88,6 @@ test("friends can form a private group, acknowledge messages, reply and revoke a
     await expect(page.getByText("1 人已读", { exact: true })).toBeVisible()
 
     await page.getByRole("button", { name: "群信息", exact: true }).click()
-    await page.locator("summary").filter({ hasText: "群成员" }).click()
     const bobRow = page
       .getByRole("listitem")
       .filter({ hasText: `${bobName} ·` })
@@ -109,10 +108,13 @@ test("friends can form a private group, acknowledge messages, reply and revoke a
       .locator("li[data-seq]")
       .filter({ hasText: "欢迎新成员" })
     await expect(reply.getByText("引用消息不可见")).toBeVisible()
-    await expect(charlie.getByText("阶段一", { exact: true })).toHaveCount(0)
+    await expect(
+      charlie
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("阶段一", { exact: true }),
+    ).toHaveCount(0)
 
     await bob.getByRole("button", { name: "群信息", exact: true }).click()
-    await bob.locator("summary").filter({ hasText: "群成员" }).click()
     await bob.getByRole("button", { name: `移除 ${charlieName}` }).click()
     await expect(charlie.getByRole("heading", { name: groupName })).toHaveCount(
       0,
@@ -121,9 +123,15 @@ test("friends can form a private group, acknowledge messages, reply and revoke a
       0,
     )
     await send(page, "移除后的消息")
-    await expect(bob.getByText("移除后的消息", { exact: true })).toBeVisible()
     await expect(
-      charlie.getByText("移除后的消息", { exact: true }),
+      bob
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("移除后的消息", { exact: true }),
+    ).toBeVisible()
+    await expect(
+      charlie
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("移除后的消息", { exact: true }),
     ).toHaveCount(0)
   } finally {
     await Promise.all([other.close(), third.close()])

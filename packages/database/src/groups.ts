@@ -6,6 +6,7 @@ import {
   agentDisplayName,
   agents,
   conversations,
+  groupNotices,
   conversationMembers as members,
   messages,
   outboxEvents,
@@ -56,12 +57,17 @@ export async function listActiveMembers(db: Reader, id: string) {
     .select({
       actorId: members.actorId,
       name: sql<string>`coalesce(${users.name}, ${agentDisplayName})`,
+      image: sql<
+        string | null
+      >`coalesce('/api/v1/attachments/' || ${agents.avatarAttachmentId}::text || '/download', ${users.image})`,
       role: members.role,
       lastReadSeq: members.lastReadSeq,
       visibleAfterSeq: members.visibleAfterSeq,
       agentId: agents.id,
       agentAvatar: agents.avatar,
+      agentColor: agents.color,
       agentEnabled: agents.enabled,
+      agentIsPrimary: agents.isPrimary,
     })
     .from(members)
     .innerJoin(actors, eq(actors.id, members.actorId))
@@ -123,6 +129,18 @@ export async function createGroup(
         role: "member" as const,
       })),
     ])
+    const [creatorRow] = await tx
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, creator.userId))
+      .limit(1)
+    await insertGroupNotice(tx, {
+      conversationId: group.id,
+      boundarySeq: group.lastSeq,
+      actorId,
+      type: "group.created",
+      text: `${creatorRow?.name ?? "群主"} 创建了群聊`,
+    })
     await tx
       .insert(outboxEvents)
       .values({ conversationId: group.id, type: "conversation.created" })
@@ -182,7 +200,11 @@ export async function changeGroupMember(
         if (!targetActor.enabled) return "agent-archived"
         if (!options.noticeAccepted) return "notice-required"
       } else {
-        if (membership.role === "member") return "forbidden"
+        if (
+          membership.role === "member" &&
+          (isAgent || conversation.invitePolicy !== "all")
+        )
+          return "forbidden"
         if (!(await acceptedFriends(tx, actorId, [targetId])))
           return "forbidden"
       }
@@ -236,6 +258,38 @@ export async function changeGroupMember(
           and(eq(members.conversationId, id), eq(members.actorId, targetId)),
         )
     }
+    const [targetNameRow] = await tx
+      .select({
+        name: sql<string | null>`coalesce(${users.name}, ${agentDisplayName})`,
+      })
+      .from(actors)
+      .leftJoin(users, eq(actors.userId, users.id))
+      .leftJoin(agents, eq(actors.agentId, agents.id))
+      .where(eq(actors.id, targetId))
+    const targetName = targetNameRow?.name ?? "成员"
+    if (action === "invite" || action === "remove") {
+      const [actorNameRow] = await tx
+        .select({
+          name: sql<
+            string | null
+          >`coalesce(${users.name}, ${agentDisplayName})`,
+        })
+        .from(actors)
+        .leftJoin(users, eq(actors.userId, users.id))
+        .leftJoin(agents, eq(actors.agentId, agents.id))
+        .where(eq(actors.id, actorId))
+      const actorName = actorNameRow?.name ?? "成员"
+      await insertGroupNotice(tx, {
+        conversationId: id,
+        boundarySeq: conversation.lastSeq,
+        actorId,
+        type: action === "invite" ? "member.invited" : "member.removed",
+        text:
+          action === "invite"
+            ? `${actorName} 邀请 ${targetName} 加入群聊`
+            : `${actorName} 将 ${targetName} 移出群聊`,
+      })
+    }
     await tx.insert(outboxEvents).values(changed)
     return "ok"
   })
@@ -262,18 +316,48 @@ export async function updateReadCursor(
         ),
       )
     if (!target) return { status: "invalid" } as const
-    if (seq <= membership.lastReadSeq)
+    if (seq <= membership.lastReadSeq) {
+      if (membership.markedUnread) {
+        await tx
+          .update(members)
+          .set({ markedUnread: false })
+          .where(activeMembership(id, actorId))
+      }
       return {
         status: "ok",
         lastReadSeq: membership.lastReadSeq.toString(),
       } as const
+    }
     await tx
       .update(members)
-      .set({ lastReadSeq: seq })
+      .set({ lastReadSeq: seq, markedUnread: false })
       .where(activeMembership(id, actorId))
     await tx
       .insert(outboxEvents)
       .values({ conversationId: id, type: "receipt.updated" })
     return { status: "ok", lastReadSeq: seq.toString() } as const
+  })
+}
+
+export async function insertGroupNotice(
+  tx: ImTransaction,
+  input: {
+    conversationId: string
+    boundarySeq: bigint
+    actorId: string
+    type:
+      | "group.created"
+      | "member.invited"
+      | "member.removed"
+      | "group.updated"
+    text: string
+  },
+) {
+  await tx.insert(groupNotices).values({
+    conversationId: input.conversationId,
+    boundarySeq: input.boundarySeq,
+    actorId: input.actorId,
+    type: input.type,
+    text: input.text.slice(0, 290),
   })
 }

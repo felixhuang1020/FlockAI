@@ -12,16 +12,33 @@ import {
   friendResponseSchema,
   groupInputSchema,
   historyQuerySchema,
+  conversationPreferencesInputSchema,
+  conversationDetailSchema,
+  conversationSchema,
+  forwardMessagesInputSchema,
+  groupSharedQuerySchema,
   inviteMemberSchema,
+  maxAttachmentCountPerMessage,
+  messageSearchQuerySchema,
+  reactionInputSchema,
   readInputSchema,
   roleUpdateSchema,
   sendMessageSchema,
+  updateGroupSchema,
 } from "@flockai/protocol"
 import type { Context, Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { createMiddleware } from "hono/factory"
 import { z } from "zod"
+import {
+  type AttachmentRouteOptions,
+  mountAttachmentRoutes,
+} from "./attachment-routes"
 import { mountAgentRoutes } from "./agent-routes"
+import {
+  type ModelConnectionRouteOptions,
+  mountModelConnectionRoutes,
+} from "./model-connection-routes"
 import type { ImConfig } from "./config"
 import {
   authenticated,
@@ -52,12 +69,16 @@ export function mountImRoutes(
     appOrigin,
     im,
     limits,
+    attachments,
+    modelConnections,
   }: {
     auth: Auth
     db: Database
     appOrigin: string
     im: Im
     limits: ImConfig
+    attachments?: AttachmentRouteOptions
+    modelConnections?: ModelConnectionRouteOptions
   },
 ) {
   const identity = authenticated(auth, db)
@@ -107,6 +128,12 @@ export function mountImRoutes(
         query.data.afterId,
         query.data.cursor,
         query.data.scope === "all",
+        {
+          archivedOnly: query.data.archived === "1",
+          ...(query.data.offset !== undefined
+            ? { offset: query.data.offset }
+            : {}),
+        },
       ),
     )
   })
@@ -162,7 +189,15 @@ export function mountImRoutes(
 
   const actor = (c: Context<IdentityEnv>) => c.get("identity").actor.id
   const write = [origin, maxBody, identity, limitWrites] as const
+  if (attachments)
+    mountAttachmentRoutes(app, {
+      auth,
+      db,
+      appOrigin,
+      attachments,
+    })
   mountAgentRoutes(app, db, im, identity, write)
+  mountModelConnectionRoutes(app, db, identity, write, modelConnections)
   const memberResult = (c: Context<IdentityEnv>, status: string) => {
     if (status === "missing") return missing(c)
     if (status === "full") return failure(c, "GROUP_FULL", "Group is full", 409)
@@ -231,6 +266,40 @@ export function mountImRoutes(
     const result = await im.detail(id.data, actor(c))
     return result ? c.json(result) : missing(c)
   })
+  app.patch(`${detailPath}/preferences`, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const input = conversationPreferencesInputSchema.safeParse(
+      await readJson(c),
+    )
+    if (!id.success || !input.success) return invalid(c)
+    const result = await im.updatePreferences(id.data, actor(c), input.data)
+    return result ? c.json(conversationSchema.parse(result)) : missing(c)
+  })
+  app.patch(detailPath, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const input = updateGroupSchema.safeParse(await readJson(c))
+    if (!id.success || !input.success) return invalid(c)
+    const result = await im.updateGroup(id.data, actor(c), input.data)
+    if (result.status === "forbidden")
+      return failure(c, "NOT_ALLOWED", "Group update is not allowed", 403)
+    if (result.status === "invalid-avatar")
+      return failure(
+        c,
+        "ATTACHMENT_NOT_USABLE",
+        "Group avatar is not a verified image uploaded by you",
+        400,
+      )
+    return result.status === "ok"
+      ? c.json(conversationDetailSchema.parse(result.detail))
+      : missing(c)
+  })
+  app.get(`${detailPath}/shared`, identity, limitWrites, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const query = groupSharedQuerySchema.safeParse(c.req.query())
+    if (!id.success || !query.success) return invalid(c)
+    if (!(await im.isMember(id.data, actor(c)))) return missing(c)
+    return c.json(await im.shared(id.data, actor(c), query.data))
+  })
   app.post(`${detailPath}/members`, ...write, async (c) => {
     const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
     const input = inviteMemberSchema.safeParse(await readJson(c))
@@ -292,15 +361,31 @@ export function mountImRoutes(
     if (
       !id.success ||
       !input.success ||
-      input.data.text.length > limits.messageLength
+      input.data.text.length > limits.messageLength ||
+      (input.data.attachmentIds?.length ?? 0) >
+        (attachments?.limits.maxPerMessage ?? maxAttachmentCountPerMessage)
     )
       return invalid(c)
+    if (input.data.attachmentIds?.length && !attachments)
+      return failure(
+        c,
+        "ATTACHMENT_STORAGE_UNAVAILABLE",
+        "Attachment storage is not configured",
+        503,
+      )
     const result = await im.send(
       id.data,
       c.get("identity").actor.id,
       input.data,
     )
     if (result.status === "missing") return missing(c)
+    if (result.status === "invalid-attachment")
+      return failure(
+        c,
+        "ATTACHMENT_NOT_USABLE",
+        "Attachment is not verified, already used, or not owned by you",
+        400,
+      )
     if (result.status === "invalid-reply")
       return failure(
         c,
@@ -325,5 +410,92 @@ export function mountImRoutes(
         409,
       )
     return c.json(result.message)
+  })
+
+  app.get(`${messagePath}/search`, identity, limitWrites, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const query = messageSearchQuerySchema.safeParse(c.req.query())
+    if (!id.success || !query.success) return invalid(c)
+    if (!(await im.isMember(id.data, actor(c)))) return missing(c)
+    const result = await im.search(
+      actor(c),
+      query.data.q,
+      query.data.limit ?? 20,
+      {
+        conversationId: id.data,
+        ...(query.data.beforeSeq ? { beforeSeq: query.data.beforeSeq } : {}),
+      },
+    )
+    return c.json(result)
+  })
+
+  app.get("/api/v1/search/messages", identity, limitWrites, async (c) => {
+    const query = messageSearchQuerySchema.safeParse(c.req.query())
+    if (!query.success) return invalid(c)
+    return c.json(
+      await im.search(actor(c), query.data.q, query.data.limit ?? 30),
+    )
+  })
+
+  app.post(`${messagePath}/:messageId/recall`, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const messageId = conversationIdSchema.safeParse(c.req.param("messageId"))
+    if (!id.success || !messageId.success) return invalid(c)
+    const result = await im.recall(
+      id.data,
+      messageId.data,
+      actor(c),
+      limits.recallWindowHours,
+    )
+    if (result.status === "missing")
+      return failure(c, "MESSAGE_NOT_FOUND", "Message not found", 404)
+    if (result.status === "forbidden")
+      return failure(
+        c,
+        "MESSAGE_RECALL_FORBIDDEN",
+        "Message recall is not allowed",
+        403,
+      )
+    if (result.status === "expired")
+      return failure(
+        c,
+        "MESSAGE_RECALL_EXPIRED",
+        "Message recall window expired",
+        409,
+      )
+    return c.json(result.message)
+  })
+
+  app.put(`${messagePath}/:messageId/reactions`, ...write, async (c) => {
+    const id = conversationIdSchema.safeParse(c.req.param("conversationId"))
+    const messageId = conversationIdSchema.safeParse(c.req.param("messageId"))
+    const input = reactionInputSchema.safeParse(await readJson(c))
+    if (!id.success || !messageId.success || !input.success) return invalid(c)
+    const result = await im.react(
+      id.data,
+      messageId.data,
+      actor(c),
+      input.data.emoji,
+      input.data.active,
+    )
+    if (result.status !== "ok")
+      return failure(c, "MESSAGE_NOT_FOUND", "Message not found", 404)
+    return c.json(result.result)
+  })
+
+  app.post(`${messagePath}/forward`, ...write, async (c) => {
+    const targetId = conversationIdSchema.safeParse(
+      c.req.param("conversationId"),
+    )
+    const input = forwardMessagesInputSchema.safeParse(await readJson(c))
+    if (!targetId.success || !input.success) return invalid(c)
+    const result = await im.forward(
+      targetId.data,
+      actor(c),
+      input.data.messageIds,
+      attachments?.service,
+    )
+    if (result.status !== "ok") return missing(c)
+    return c.json(result.result)
   })
 }

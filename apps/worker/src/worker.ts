@@ -1,11 +1,22 @@
 import {
   AgentExecutionError,
+  createProposeAgentToolDefinition,
   executeAgent,
   type ModelResolver,
 } from "@flockai/agent"
-import type { AgentRunStore } from "@flockai/database"
-import { type AgentLimits, agentJobSchema } from "@flockai/protocol"
-import type { ToolRegistry } from "@flockai/tools"
+import {
+  type AgentRunStore,
+  type Database,
+  checkPrimaryOwnerDirectAccess,
+  resolveAndCreateProposal,
+} from "@flockai/database"
+import {
+  type AgentLimits,
+  agentJobSchema,
+  type PlatformModelCatalogEntry,
+  proposeAgentToolName,
+} from "@flockai/protocol"
+import { defaultToolRegistry, type ToolRegistry } from "@flockai/tools"
 import { DelayedError, Queue, Worker } from "bullmq"
 import { Redis } from "ioredis"
 
@@ -41,6 +52,7 @@ export function createAgentWorker({
   resolveModel,
   prefix = "flockai-agent",
   toolRegistry,
+  proposalContext,
 }: {
   store: AgentRunStore
   redisUrl: string
@@ -48,6 +60,10 @@ export function createAgentWorker({
   resolveModel: ModelResolver
   prefix?: string
   toolRegistry?: ToolRegistry
+  proposalContext?: {
+    db: Database
+    catalog: readonly PlatformModelCatalogEntry[]
+  }
 }) {
   const producer = new Redis(redisUrl, {
     maxRetriesPerRequest: 1,
@@ -102,15 +118,71 @@ export function createAgentWorker({
           const history = await store.context(claim)
           if (!history) throw new AgentExecutionError("ACCESS_REVOKED")
           signal.throwIfAborted()
+          const runMode = run.configuration.runMode ?? "smart"
+          const runLimits =
+            runMode === "quick"
+              ? { ...limits, steps: Math.min(1, limits.steps), toolCalls: 0 }
+              : limits
+          const baseAllowedTools = runMode === "quick" ? [] : run.allowedTools
+          let effectiveRegistry: ToolRegistry =
+            toolRegistry ?? defaultToolRegistry
+          let effectiveAllowedTools = baseAllowedTools
+          const proposeAvailable =
+            Boolean(proposalContext) &&
+            runMode !== "quick" &&
+            run.allowedTools.includes(proposeAgentToolName)
+          if (proposeAvailable && proposalContext) {
+            // Live DB re-check on every run: eligibility cannot be forged by stale snapshot or prompt.
+            const gate = await checkPrimaryOwnerDirectAccess(
+              proposalContext.db,
+              {
+                agentId: run.agentId,
+                actorId: run.actorId,
+                conversationId: run.conversationId,
+              },
+            )
+            if (gate.eligible && gate.ownerUserId) {
+              const proposeDef = createProposeAgentToolDefinition((input) =>
+                resolveAndCreateProposal(proposalContext.db, {
+                  runId: run.id,
+                  input,
+                  catalog: proposalContext.catalog,
+                }),
+              )
+              const inner = effectiveRegistry
+              effectiveRegistry = {
+                get: (name) =>
+                  name === proposeAgentToolName ? proposeDef : inner.get(name),
+                has: (name) => name === proposeAgentToolName || inner.has(name),
+                names: () => [
+                  ...new Set([...inner.names(), proposeAgentToolName]),
+                ],
+              }
+            } else {
+              effectiveAllowedTools = baseAllowedTools.filter(
+                (name) => name !== proposeAgentToolName,
+              )
+            }
+          } else {
+            effectiveAllowedTools = baseAllowedTools.filter(
+              (name) => name !== proposeAgentToolName,
+            )
+          }
           return executeAgent({
             history,
             group,
-            registry: toolRegistry,
-            limits,
+            registry: effectiveRegistry,
+            limits: runLimits,
             signal,
-            model: resolveModel(run.configuration.model),
+            model: await resolveModel(run.configuration.model, {
+              agentId: run.agentId,
+            }),
             instructions: run.configuration.instructions,
-            allowedTools: run.allowedTools,
+            isPrimary: run.configuration.isPrimary ?? false,
+            ...(run.configuration.skills
+              ? { skills: run.configuration.skills }
+              : {}),
+            allowedTools: effectiveAllowedTools,
             hooks: {
               check: () => store.check(claim),
               snapshot: (text, usage) =>

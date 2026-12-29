@@ -3,6 +3,7 @@
 import { authPath } from "@flockai/protocol"
 import { type FormEvent, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { zhCN } from "@/lib/i18n/zh-cn"
 import { AccountField } from "./account-field"
 import { writeAccount } from "./client"
 
@@ -11,7 +12,7 @@ export function AuthForm({ register }: { register: boolean }) {
   const [pending, setPending] = useState(false)
   const [ready, setReady] = useState(false)
   useEffect(() => setReady(true), [])
-  const submitLabel = register ? "创建账户" : "登录"
+  const submitLabel = register ? zhCN.auth.registerTitle : zhCN.auth.submitLogin
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -36,7 +37,7 @@ export function AuthForm({ register }: { register: boolean }) {
       }
       setError(result.message)
     } catch {
-      setError("连接账户服务失败，请重试。")
+      setError(zhCN.auth.errorGeneric)
     }
     setPending(false)
   }
@@ -52,7 +53,7 @@ export function AuthForm({ register }: { register: boolean }) {
         <AccountField
           id="display-name"
           name="name"
-          label="显示名"
+          label={zhCN.auth.displayName}
           autoComplete="nickname"
           required
           maxLength={80}
@@ -61,7 +62,7 @@ export function AuthForm({ register }: { register: boolean }) {
       <AccountField
         id="email"
         name="email"
-        label="邮箱"
+        label={zhCN.auth.email}
         type="email"
         autoComplete="username"
         required
@@ -70,7 +71,7 @@ export function AuthForm({ register }: { register: boolean }) {
       <AccountField
         id="password"
         name="password"
-        label="密码"
+        label={zhCN.auth.password}
         type="password"
         autoComplete={register ? "new-password" : "current-password"}
         required
@@ -80,7 +81,7 @@ export function AuthForm({ register }: { register: boolean }) {
       />
       {register && (
         <p id="password-hint" className="-mt-3 text-sm text-muted-foreground">
-          使用至少 8 个字符。
+          {zhCN.auth.passwordHint}
         </p>
       )}
       {error && (
@@ -88,8 +89,13 @@ export function AuthForm({ register }: { register: boolean }) {
           {error}
         </p>
       )}
-      <Button type="submit" size="lg" disabled={!ready || pending}>
-        {pending ? "正在提交…" : submitLabel}
+      <Button
+        type="submit"
+        size="lg"
+        className="rounded-lg"
+        disabled={!ready || pending}
+      >
+        {pending ? zhCN.auth.submitting : submitLabel}
       </Button>
     </form>
   )

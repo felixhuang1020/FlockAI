@@ -15,12 +15,15 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p apps/web/tsconfig.json",
     "lint": "biome lint .",
     "format:check": "biome format .",
-    "test": "bun test apps packages",
+    "test": "bun test apps packages tests/unit",
     "db:generate": "bun --filter @flockai/database db:generate",
     "db:migrate": "bun --env-file=.env --filter @flockai/database db:migrate",
+    "storage:init": "bun --env-file=.env --filter @flockai/server storage:init",
     "test:integration": "bun --env-file=.env.test test tests/integration",
     "test:e2e": "bun --env-file=.env.test --bun playwright test",
-    "dev:worker": "bun --env-file=.env --filter @flockai/worker dev"
+    "dev:worker": "bun --env-file=.env --filter @flockai/worker dev",
+    "attachments:cleanup": "bun --env-file=.env --filter @flockai/server attachments:cleanup",
+    "smoke:deployment": "bun scripts/smoke-test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

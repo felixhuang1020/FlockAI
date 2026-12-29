@@ -1,8 +1,8 @@
 import {
   type AgentRunSummary,
   type AgentSettings,
-  agentConfigurationSchema,
   agentRunAuditSchema,
+  agentProposalSchema,
   agentRunSummarySchema,
 } from "@flockai/protocol"
 import {
@@ -21,6 +21,9 @@ import {
   isNull,
   sql,
 } from "drizzle-orm"
+import { leastUsedAppearance } from "./agent-appearance"
+import { readAgentConfiguration } from "./agent-configuration"
+import { toProposalDto } from "./agent-proposals"
 import type { AgentRun } from "./agent-runs"
 import type { Database } from "./index"
 import type { Transaction } from "./message-write"
@@ -30,6 +33,9 @@ import {
   agentRuns,
   agents,
   agentToolPermissions,
+  agentProposals,
+  agentDisplayName,
+  attachments,
   conversationMembers,
   messages,
   toolExecutions,
@@ -47,6 +53,11 @@ async function agentRecords(db: Query, ownerId: string, id?: string) {
       configuration: agents.configuration,
       enabled: agents.enabled,
       avatar: agents.avatar,
+      color: agents.color,
+      description: agents.description,
+      avatarAttachmentId: agents.avatarAttachmentId,
+      isPrimary: agents.isPrimary,
+      createdByAgentId: agents.createdByAgentId,
       tool: agentToolPermissions.name,
     })
     .from(agents)
@@ -63,65 +74,134 @@ async function agentRecords(db: Query, ownerId: string, id?: string) {
     .limit(100)
   return rows.map(({ configuration, tool, ...row }) => ({
     ...row,
-    ...configuration,
+    ...readAgentConfiguration(configuration),
     textStats: !!tool,
   }))
 }
 
-export function createAgentDirectory(db: Database) {
-  async function applySettings(
-    tx: Transaction,
-    id: string,
-    settings: AgentSettings,
-  ) {
-    const { name, instructions, model, avatar, textStats } = settings
+async function applySettings(
+  tx: Transaction,
+  id: string,
+  settings: AgentSettings,
+) {
+  const {
+    name,
+    instructions,
+    model,
+    avatar,
+    color,
+    description,
+    avatarAttachmentId,
+    skills,
+    textStats,
+  } = settings
+  const [existingRow] = await tx
+    .select({ configuration: agents.configuration })
+    .from(agents)
+    .where(eq(agents.id, id))
+  if (!existingRow) throw new Error("Agent configuration missing")
+  const preserved = readAgentConfiguration(existingRow.configuration)
+  await tx
+    .update(agents)
+    .set({
+      configuration: {
+        ...preserved,
+        name,
+        instructions,
+        model,
+        ...(skills !== undefined ? { skills } : {}),
+      },
+      avatar,
+      color,
+      description,
+      avatarAttachmentId,
+    })
+    .where(eq(agents.id, id))
+  if (textStats)
     await tx
-      .update(agents)
-      .set({ configuration: { name, instructions, model }, avatar })
-      .where(eq(agents.id, id))
-    if (textStats)
-      await tx
-        .insert(agentToolPermissions)
-        .values({ agentId: id, name: toolName })
-        .onConflictDoNothing()
-    else
-      await tx
-        .delete(agentToolPermissions)
-        .where(
-          and(
-            eq(agentToolPermissions.agentId, id),
-            eq(agentToolPermissions.name, toolName),
-          ),
-        )
-  }
+      .insert(agentToolPermissions)
+      .values({ agentId: id, name: toolName })
+      .onConflictDoNothing()
+  else
+    await tx
+      .delete(agentToolPermissions)
+      .where(
+        and(
+          eq(agentToolPermissions.agentId, id),
+          eq(agentToolPermissions.name, toolName),
+        ),
+      )
+}
+
+async function validAvatar(
+  tx: Transaction,
+  ownerId: string,
+  id: string | null | undefined,
+) {
+  if (!id) return true
+  const [row] = await tx
+    .select({ id: attachments.id })
+    .from(attachments)
+    .innerJoin(actors, eq(actors.id, attachments.uploaderActorId))
+    .where(
+      and(
+        eq(attachments.id, id),
+        eq(actors.userId, ownerId),
+        eq(attachments.purpose, "avatar"),
+        eq(attachments.state, "ready"),
+        sql`${attachments.mimeType} like 'image/%'`,
+      ),
+    )
+    .for("share")
+  return !!row
+}
+
+/**
+ * Human bot creation logic on an existing transaction (shared by normal create and proposal accept).
+ * Locks owner users row, enforces 100-bot limit and applies validated settings atomically.
+ */
+export async function createAgentInTransaction(
+  tx: Transaction,
+  ownerId: string,
+  settings: AgentSettings,
+  options: { createdByAgentId?: string | null } = {},
+) {
+  await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, ownerId))
+    .for("no key update")
+  if (!(await validAvatar(tx, ownerId, settings.avatarAttachmentId)))
+    return undefined
+  if ((await agentRecords(tx, ownerId)).length >= 100) return undefined
+  const [created] = await tx
+    .insert(agents)
+    .values({
+      ownerId,
+      ...(await leastUsedAppearance(tx, ownerId, settings)),
+      ...(options.createdByAgentId
+        ? { createdByAgentId: options.createdByAgentId }
+        : {}),
+      configuration: {
+        name: settings.name,
+        instructions: settings.instructions,
+        model: settings.model,
+      },
+    })
+    .returning({ id: agents.id })
+  if (!created) throw new Error("Agent record missing")
+  await tx.insert(actors).values({ type: "agent", agentId: created.id })
+  await applySettings(tx, created.id, settings)
+  return (await agentRecords(tx, ownerId, created.id))[0]
+}
+
+export function createAgentDirectory(db: Database) {
   return {
     list: (ownerId: string) => agentRecords(db, ownerId),
     get: async (ownerId: string, id: string) =>
       (await agentRecords(db, ownerId, id))[0],
     create: (ownerId: string, settings: AgentSettings) =>
-      db.transaction(async (tx) => {
-        await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.id, ownerId))
-          .for("no key update")
-        if ((await agentRecords(tx, ownerId)).length >= 100) return undefined
-        const [created] = await tx
-          .insert(agents)
-          .values({
-            ownerId,
-            configuration: {
-              name: settings.name,
-              instructions: settings.instructions,
-              model: settings.model,
-            },
-          })
-          .returning({ id: agents.id })
-        if (!created) throw new Error("Agent record missing")
-        await tx.insert(actors).values({ type: "agent", agentId: created.id })
-        await applySettings(tx, created.id, settings)
-        return (await agentRecords(tx, ownerId, created.id))[0]
-      }),
+      db.transaction((tx) => createAgentInTransaction(tx, ownerId, settings)),
     update: (ownerId: string, id: string, settings: AgentSettings) =>
       db.transaction(async (tx) => {
         const [row] = await tx
@@ -136,6 +216,8 @@ export function createAgentDirectory(db: Database) {
           )
           .for("update")
         if (!row) return undefined
+        if (!(await validAvatar(tx, ownerId, settings.avatarAttachmentId)))
+          return undefined
         await applySettings(tx, row.id, settings)
         return (await agentRecords(tx, ownerId, row.id))[0]
       }),
@@ -146,6 +228,15 @@ export function createAgentDirectory(db: Database) {
         .where(and(eq(agents.id, id), eq(agents.ownerId, ownerId)))
         .returning({ id: agents.id })
       return !!row
+    },
+    async enable(ownerId: string, id: string) {
+      const [row] = await db
+        .update(agents)
+        .set({ enabled: true })
+        .where(and(eq(agents.id, id), eq(agents.ownerId, ownerId)))
+        .returning({ id: agents.id })
+      if (!row) return undefined
+      return (await agentRecords(db, ownerId, id))[0]
     },
   }
 }
@@ -182,6 +273,27 @@ async function summarize(
     list.push({ ...audit, name, label: toolLabel(name, registry) })
     byRun.set(runId, list)
   }
+  const proposalRows = await db
+    .select({
+      row: agentProposals,
+      createdAgentName: agentDisplayName,
+    })
+    .from(agentProposals)
+    .leftJoin(agents, eq(agents.id, agentProposals.createdAgentId))
+    .where(
+      inArray(
+        agentProposals.sourceRunId,
+        chatRuns.map(({ id }) => id),
+      ),
+    )
+    .orderBy(asc(agentProposals.createdAt), asc(agentProposals.id))
+  const proposalsByRun = new Map<string, AgentRunSummary["proposals"]>()
+  for (const { row, createdAgentName } of proposalRows) {
+    const dto = agentProposalSchema.parse(toProposalDto(row, createdAgentName))
+    const list = proposalsByRun.get(row.sourceRunId) ?? []
+    list.push(dto)
+    proposalsByRun.set(row.sourceRunId, list)
+  }
   return chatRuns.map((run) => {
     const {
       id,
@@ -203,7 +315,7 @@ async function summarize(
       agentId,
       replyActorId,
       triggerActorId: actorId,
-      agentName: agentConfigurationSchema.parse(run.configuration).name,
+      agentName: readAgentConfiguration(run.configuration).name,
       triggerMessageId,
       resultMessageId,
       state,
@@ -213,6 +325,7 @@ async function summarize(
       error,
       output: state === "running" ? run.output : "",
       tools: byRun.get(id) ?? [],
+      proposals: proposalsByRun.get(id) ?? [],
     })
   })
 }
@@ -339,7 +452,7 @@ export function createAgentChatView(
         state: run.state,
         attempt: run.attempt,
         previousRunId: run.previousRunId,
-        model: agentConfigurationSchema.parse(run.configuration).model,
+        model: readAgentConfiguration(run.configuration).model,
         allowedTools: run.allowedTools,
         confirmedTools: run.confirmedTools,
         inputTokens: run.inputTokens,

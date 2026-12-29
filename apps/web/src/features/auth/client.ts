@@ -1,12 +1,15 @@
 import { apiErrorSchema } from "@flockai/protocol"
 import { withDeadline } from "@flockai/shared"
+import { zhCN } from "@/lib/i18n/zh-cn"
 
-const errors: Readonly<Record<string, string>> = {
-  INVALID_CREDENTIALS: "邮箱或密码错误。",
-  AUTH_REQUEST_REJECTED: "无法完成请求。请核对资料，或尝试登录。",
-  RATE_LIMITED: "尝试次数过多，请稍后再试。",
-  INVALID_INPUT: "请检查填写内容后重试。",
-  UNAUTHENTICATED: "登录已失效，请重新登录。",
+function errorMap(): Record<string, string> {
+  return {
+    INVALID_CREDENTIALS: zhCN.auth.errorInvalidCredentials,
+    AUTH_REQUEST_REJECTED: zhCN.auth.errorAuthRejected,
+    RATE_LIMITED: zhCN.auth.errorRateLimited,
+    INVALID_INPUT: zhCN.auth.errorInvalidInput,
+    UNAUTHENTICATED: zhCN.auth.errorUnauthenticated,
+  }
 }
 
 export async function writeAccount(
@@ -30,7 +33,7 @@ export async function writeAccount(
     const code = parsed.success ? parsed.data.code : ""
     return {
       ok: false,
-      message: errors[code] ?? "账户服务暂时不可用，请稍后重试。",
+      message: errorMap()[code] ?? zhCN.auth.errorGeneric,
     } as const
   })
 }

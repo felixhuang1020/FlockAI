@@ -1,9 +1,11 @@
 import {
   type AgentConfiguration,
+  type AgentRunMode,
   type AgentFailure,
   type AgentLimits,
   type AgentRunInput,
   agentConfigurationSchema,
+  proposeAgentToolName,
   submitAgentRunSchema,
 } from "@flockai/protocol"
 import {
@@ -30,6 +32,8 @@ import {
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { getMembership, lockConversation } from "./groups"
+import { readAgentConfiguration } from "./agent-configuration"
+import { checkPrimaryOwnerDirectAccess } from "./agent-proposals"
 import type { Database } from "./index"
 import { appendMessage, type Transaction } from "./message-write"
 import {
@@ -61,6 +65,7 @@ const agentMembers = alias(conversationMembers, "run_agent_member")
 
 type Access = {
   ownerId: string
+  isPrimary: boolean
   configuration: unknown
   conversationType: "direct" | "group"
   visibleAfterSeq: bigint
@@ -96,6 +101,7 @@ async function activeAccess(
   const [row] = await tx
     .select({
       ownerId: agents.ownerId,
+      isPrimary: agents.isPrimary,
       configuration: agents.configuration,
       conversationType: conversations.type,
       visibleAfterSeq: triggerMembers.visibleAfterSeq,
@@ -260,6 +266,7 @@ export async function enqueueAgentRun(
     replyActorId?: string
     confirmedTools?: string[]
     toolRegistry?: ToolRegistry
+    runMode?: AgentRunMode
   } = {},
 ) {
   const access = await activeAccess(tx, {
@@ -273,23 +280,38 @@ export async function enqueueAgentRun(
       ? access.agentVisibleAfterSeq
       : access.visibleAfterSeq
   if (!(await trigger(tx, input, boundary))) return undefined
-  const configuration = agentConfigurationSchema.parse(access.configuration)
-  const granted = (
-    await tx
-      .select({ name: agentToolPermissions.name })
-      .from(agentToolPermissions)
-      .where(eq(agentToolPermissions.agentId, input.agentId))
-  ).map(({ name }) => name)
+  const runMode: AgentRunMode = options.runMode ?? "smart"
+  const configuration = {
+    ...readAgentConfiguration(access.configuration),
+    runMode,
+    isPrimary: access.isPrimary,
+  }
+  const granted =
+    runMode === "quick"
+      ? []
+      : (
+          await tx
+            .select({ name: agentToolPermissions.name })
+            .from(agentToolPermissions)
+            .where(eq(agentToolPermissions.agentId, input.agentId))
+        ).map(({ name }) => name)
   const registry = options.toolRegistry ?? defaultToolRegistry
-  const confirmedTools = sanitizeConfirmedTools(
-    options.confirmedTools,
-    registry,
-  )
-  const allowedTools = resolveAllowedTools({
+  const confirmedTools =
+    runMode === "quick"
+      ? []
+      : sanitizeConfirmedTools(options.confirmedTools, registry)
+  const baseAllowedTools = resolveAllowedTools({
     requested: granted,
     confirmedTools,
     registry,
   })
+  const proposeEligible =
+    runMode !== "quick" &&
+    access.isPrimary &&
+    (await checkPrimaryOwnerDirectAccess(tx, input)).eligible
+  const allowedTools = proposeEligible
+    ? [...new Set([...baseAllowedTools, proposeAgentToolName])].sort()
+    : baseAllowedTools
   const [created] = await tx
     .insert(agentRuns)
     .values({
@@ -370,9 +392,11 @@ export function createAgentRunStore(
         return agent.id
       })
     },
-    submit: (input: AgentRunInput) =>
+    submit: (input: AgentRunInput, runMode?: AgentRunMode) =>
       db.transaction((tx) =>
-        enqueueAgentRun(tx, submitAgentRunSchema.parse(input), 1),
+        enqueueAgentRun(tx, submitAgentRunSchema.parse(input), 1, {
+          ...(runMode ? { runMode } : {}),
+        }),
       ),
     async retry(
       id: string,
@@ -430,6 +454,8 @@ export function createAgentRunStore(
             replyActorId: prior.replyActorId ?? undefined,
             confirmedTools: options.confirmedTools,
             toolRegistry,
+            runMode:
+              readAgentConfiguration(prior.configuration).runMode ?? "smart",
           },
         )
       })
@@ -617,7 +643,7 @@ export function createAgentRunStore(
         if (access.conversationType === "group") {
           const rows = await tx
             .select({
-              text: messages.text,
+              text: sql<string>`coalesce(nullif(${messages.text}, ''), '[附件消息]')`,
               own: sql<boolean>`${messages.senderActorId} = ${run.actorId}`,
               assistant: sql<boolean>`${messages.senderActorId} = ${run.replyActorId}`,
               senderName: sql<string>`coalesce(${users.name}, ${agentDisplayName})`,
@@ -639,7 +665,7 @@ export function createAgentRunStore(
         }
         const rows = await tx
           .select({
-            text: messages.text,
+            text: sql<string>`coalesce(nullif(${messages.text}, ''), '[附件消息]')`,
             own: sql<boolean>`${messages.senderActorId} = ${run.actorId}`,
             ...(run.replyActorId
               ? {
@@ -735,28 +761,41 @@ export function createAgentRunStore(
       if (!/^[\w.-]{1,160}$/.test(callId)) return undefined
       return db.transaction(async (tx) => {
         const run = await lockClaim(tx, claim)
+        const quickRun = run
+          ? readAgentConfiguration(run.configuration).runMode === "quick"
+          : false
         if (
           !run?.allowedTools.includes(name) ||
-          !canExecuteTool({
-            name,
-            allowedTools: run.allowedTools,
-            confirmedTools: run.confirmedTools,
-            registry: toolRegistry,
-          }) ||
+          quickRun ||
           !(await stillAuthorized(tx, run))
         )
           return undefined
-        const [permission] = await tx
-          .select()
-          .from(agentToolPermissions)
-          .where(
-            and(
-              eq(agentToolPermissions.agentId, run.agentId),
-              eq(agentToolPermissions.name, name),
-            ),
+        if (name === proposeAgentToolName) {
+          // Harness-only primary-bot tool: never reads or requires agent_tool_permissions.
+          const gate = await checkPrimaryOwnerDirectAccess(tx, run)
+          if (!gate.eligible) return undefined
+        } else {
+          if (
+            !canExecuteTool({
+              name,
+              allowedTools: run.allowedTools,
+              confirmedTools: run.confirmedTools,
+              registry: toolRegistry,
+            })
           )
-          .for("share")
-        if (!permission) return undefined
+            return undefined
+          const [permission] = await tx
+            .select()
+            .from(agentToolPermissions)
+            .where(
+              and(
+                eq(agentToolPermissions.agentId, run.agentId),
+                eq(agentToolPermissions.name, name),
+              ),
+            )
+            .for("share")
+          if (!permission) return undefined
+        }
         const [row] = await tx
           .insert(toolExecutions)
           .values({

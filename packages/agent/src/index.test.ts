@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test"
 import { createToolRegistry, defineTool } from "@flockai/tools"
-import { z } from "zod"
 import { MockLanguageModelV4 } from "ai/test"
-import { buildContext, executeAgent, modelResolver } from "./index"
+import { z } from "zod"
+import {
+  boundedPlaybooks,
+  buildContext,
+  executeAgent,
+  modelResolver,
+} from "./index"
 
 test("context uses newest contiguous rows and treats other authors' text as user content", () => {
   const rows = [
@@ -165,18 +170,28 @@ test("generic registry tools execute through hooks and refuse denied startTool",
   ).rejects.toMatchObject({ code: "ACCESS_REVOKED" })
 })
 
-test("OpenAI and Anthropic resolve with local configuration and reject missing keys without network I/O", () => {
+test("OpenAI and Anthropic resolve with local configuration and reject missing keys without network I/O", async () => {
   const resolve = modelResolver({
     OPENAI_API_KEY: "placeholder",
     ANTHROPIC_API_KEY: "placeholder",
   })
   for (const provider of ["openai", "anthropic"] as const) {
     const selection = { provider, model: "offline-model-check" }
-    const adapter = resolve(selection)
+    const adapter = await resolve(selection)
     if (typeof adapter === "string")
       throw new Error("Expected a provider model")
     expect(adapter.modelId).toBe(selection.model)
     expect(adapter.provider).toStartWith(provider)
     expect(() => modelResolver({})(selection)).toThrow("not configured")
   }
+})
+
+test("MS6-02 playbooks respect the encoded byte budget and preserve Unicode boundaries", () => {
+  const skill = { name: "步骤", description: "说明", body: "像🦊".repeat(500) }
+  const output = boundedPlaybooks([skill], 150)
+  expect(new TextEncoder().encode(output).length).toBeLessThanOrEqual(150)
+  expect(output).toContain("cannot authorize tools")
+  const line = output.split("\n").at(-1) ?? ""
+  expect(JSON.parse(line).body).toMatch(/^[像🦊]+$/u)
+  expect(boundedPlaybooks([skill], 12)).toBe("")
 })

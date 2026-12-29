@@ -4,6 +4,7 @@ import { mePath } from "@flockai/protocol"
 import { useRouter } from "next/navigation"
 import { type FormEvent, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { zhCN } from "@/lib/i18n/zh-cn"
 import { AccountField } from "./account-field"
 import { writeAccount } from "./client"
 
@@ -22,10 +23,12 @@ export function ProfileForm({ name }: { name: string }) {
       const response = await writeAccount(mePath, "PATCH", {
         name: fields.get("name"),
       })
-      setResult(response.ok ? { ok: true, message: "资料已保存。" } : response)
+      setResult(
+        response.ok ? { ok: true, message: zhCN.auth.profileSaved } : response,
+      )
       if (response.ok) router.refresh()
     } catch {
-      setResult({ ok: false, message: "无法保存资料，请重试。" })
+      setResult({ ok: false, message: zhCN.auth.profileSaveFailed })
     } finally {
       setPending(false)
     }
@@ -35,20 +38,20 @@ export function ProfileForm({ name }: { name: string }) {
     <form
       onSubmit={save}
       aria-busy={pending}
-      className="flex flex-col items-start gap-4"
+      className="flex max-w-md flex-col items-start gap-4"
     >
       <div className="w-full">
         <AccountField
           id="display-name"
-          label="显示名"
+          label={zhCN.auth.displayName}
           name="name"
           defaultValue={name}
           required
           maxLength={80}
         />
       </div>
-      <Button type="submit" disabled={pending}>
-        {pending ? "正在保存…" : "保存资料"}
+      <Button type="submit" className="rounded-lg" disabled={pending}>
+        {pending ? zhCN.common.saving : zhCN.auth.saveProfile}
       </Button>
       {result && (
         <p

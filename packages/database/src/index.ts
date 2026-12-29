@@ -4,7 +4,17 @@ import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/bun-sql"
 import { readDatabaseUrl } from "./config"
 
+export {
+  type CreateTemplateBotResult,
+  createTemplateBot,
+} from "./agent-template-create"
 export { ensureHumanActor, updateDisplayName } from "./identity"
+export {
+  createModelConnectionStore,
+  type ModelConnectionStore,
+  ModelConnectionStoreError,
+  modelConnectionLimitPerUser,
+} from "./model-connections"
 export { authSchema } from "./schema"
 
 export function openDatabase(databaseUrl: string | undefined) {
@@ -41,7 +51,10 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
             and to_regclass('flockai.friendships') is not null
             and exists (select 1 from pg_attribute where attrelid = to_regclass('flockai.actors') and attname = 'agent_id' and not attisdropped)
             and exists (select 1 from pg_attribute where attrelid = to_regclass('flockai.agent_runs') and attname = 'result_message_id' and not attisdropped)
-            and to_regclass('flockai.message_mentions') is not null as migrated`,
+            and to_regclass('flockai.message_mentions') is not null
+            and to_regclass('flockai.attachments') is not null
+            and to_regclass('flockai.message_reactions') is not null
+            and to_regclass('flockai.group_notices') is not null as migrated`,
         )
         .then(([row]) => {
           if (!row?.migrated) {
@@ -59,8 +72,46 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
   }
 }
 
-export { createAgentChatView, createAgentDirectory } from "./agent-chat"
+export {
+  createAgentChatView,
+  createAgentDirectory,
+  createAgentInTransaction,
+} from "./agent-chat"
+export { ensurePrimaryBot } from "./primary-agent"
+export {
+  checkPrimaryOwnerDirectAccess,
+  resolveAndCreateProposal,
+} from "./agent-proposals"
 export { type AgentRunStore, createAgentRunStore } from "./agent-runs"
+export {
+  type AttachmentRow,
+  attachmentRowsForMessages,
+  attachmentsForMessage,
+  bindAttachmentToMessage,
+  completeAttachmentRecord,
+  deleteAttachmentRecords,
+  deleteAttachmentRecordsByIds,
+  deleteOrphanAvatar,
+  findAuthorizedDownloadAttachment,
+  getAttachmentRecord,
+  insertAttachmentRecord,
+  insertReadyClones,
+  listOrphanAttachments,
+  lockAttachableRows,
+  rejectAttachmentRecord,
+} from "./attachments"
+export {
+  actorDisplayName,
+  escapeLikePattern,
+  listGroupNotices,
+  reactionSummariesByMessage,
+  recallMessage,
+  searchMessages,
+  setMessageReaction,
+  updateConversationPreferences,
+  updateGroupDetails,
+  updateUserAvatarImage,
+} from "./chat-extras"
 export {
   listFriendRows,
   requestFriend,
@@ -70,22 +121,32 @@ export {
 export {
   changeGroupMember,
   createGroup,
+  insertGroupNotice,
   listActiveMembers,
   lockConversation,
   updateReadCursor,
 } from "./groups"
+export { listGroupShared } from "./group-collab"
 export {
   chatRunTriggerVisible,
+  findVisibleSourceMessages,
   insertDirect,
   insertMessage,
   isConversationMember,
+  lastVisibleMessageRows,
   listConversationRows,
   listMessageRows,
   type MessageRow,
   markEventDelivered,
   mentionIdsByMessage,
   readConversationRow,
+  readConversationRowsByIds,
   readMessage,
   readOutboxBatch,
   visibleReply,
 } from "./im"
+export {
+  acceptProposalRecord,
+  dismissProposalRecord,
+  getAgentProposalDto,
+} from "./proposal-actions"

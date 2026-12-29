@@ -30,11 +30,20 @@ export const signUpSchema = z.strictObject({
 export const signInSchema = z.strictObject({ email, password })
 export const profileUpdateSchema = z.strictObject({ name: displayName })
 export const meSchema = z.object({
-  user: z.object({ id: z.string(), name: displayName, email }),
+  user: z.object({
+    id: z.string(),
+    name: displayName,
+    email,
+    image: z.string().nullable().optional(),
+  }),
   actor: z.object({ id: z.uuid(), type: z.literal("human") }),
 })
 
 export type Me = z.infer<typeof meSchema>
 
 export * from "./agent"
+export * from "./agent-templates"
 export * from "./im"
+export * from "./model-connections"
+export * from "./security"
+export * from "./proposals"

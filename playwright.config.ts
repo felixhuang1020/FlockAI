@@ -1,8 +1,10 @@
 import { defineConfig, devices } from "@playwright/test"
 import { testDatabaseUrl } from "./tests/test-database"
+import { testS3Credentials, testS3Endpoint } from "./tests/test-storage"
 
 const webOrigin = "http://127.0.0.1:3300"
 const apiOrigin = "http://127.0.0.1:3301"
+const s3Endpoint = testS3Endpoint()
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -25,6 +27,13 @@ export default defineConfig({
         AGENT_MODELS: '[{"provider":"mock","model":"local"}]',
         AUTH_SIGN_UP_LIMIT: "200",
         AUTH_SIGN_IN_LIMIT: "200",
+        S3_ENDPOINT: s3Endpoint,
+        S3_PUBLIC_ENDPOINT: s3Endpoint,
+        S3_BUCKET: "flockai-e2e-uploads",
+        S3_ACCESS_KEY_ID: testS3Credentials.accessKeyId,
+        S3_SECRET_ACCESS_KEY: testS3Credentials.secretAccessKey,
+        MODEL_CREDENTIALS_SECRET: "m7-6-e2e-master-secret-0123456789abcdef",
+        MODEL_ALLOW_PRIVATE_BASE_URL: "true",
       },
     },
     {

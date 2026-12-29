@@ -1,78 +1,61 @@
 import Link from "next/link"
 import { FlockLogo } from "@/components/icons"
+import { zhCN } from "@/lib/i18n/zh-cn"
 import { AuthForm } from "./auth-form"
 
 export function AuthScreen({ register = false }: { register?: boolean }) {
   return (
-    <main className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4 py-10 sm:px-6">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-32 -right-24 size-96 rounded-full bg-mint-soft/50 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-32 -left-24 size-96 rounded-full bg-mint/80 blur-3xl"
-      />
-      <div className="relative grid w-full max-w-5xl items-center gap-10 lg:grid-cols-[1.05fr_1fr] lg:gap-16">
+    <main className="flex min-h-dvh items-center justify-center liquid-canvas px-4 py-10 sm:px-6">
+      <div className="grid w-full max-w-4xl items-center gap-10 lg:grid-cols-[1fr_400px] lg:gap-16">
         <header className="flex flex-col items-start gap-5">
           <Link
             href="/"
             className="flex items-center gap-3"
-            title="FlockAI 首页"
+            title={zhCN.brand.workspaceTitle}
           >
-            <FlockLogo className="size-12" />
-            <span className="text-3xl font-bold tracking-tight text-ink">
-              FlockAI
+            <FlockLogo className="size-10" />
+            <span className="text-2xl font-bold tracking-tight text-ink">
+              {zhCN.brand.name}
             </span>
           </Link>
           <div className="space-y-3">
-            <h1 className="text-3xl font-bold leading-tight tracking-tight text-ink sm:text-4xl">
-              让人与 AI 在同一个空间里
-              <span className="block text-brand-text">协作与创造</span>
+            <h1 className="text-2xl font-bold leading-snug tracking-tight text-ink sm:text-3xl">
+              {zhCN.auth.heroTitleA}
+              <span className="block text-brand-text">
+                {zhCN.auth.heroTitleB}
+              </span>
             </h1>
-            <p className="max-w-md text-[15px] leading-relaxed text-subtle">
-              真人私聊、群组讨论与 AI Agent
-              共用一个统一的会话工作区，支持私有化自托管与实时消息同步。
+            <p className="max-w-md text-sm leading-relaxed text-subtle sm:text-[15px]">
+              {zhCN.auth.heroDesc}
             </p>
           </div>
-          <ul className="hidden space-y-2.5 text-sm text-subtle lg:block">
-            <li className="flex items-center gap-2.5">
-              <span className="size-2 rounded-full bg-primary" />
-              私聊、群聊与 Agent 共享同一消息时间轴
-            </li>
-            <li className="flex items-center gap-2.5">
-              <span className="size-2 rounded-full bg-primary" />
-              基于会话成员权限的安全隔离
-            </li>
-            <li className="flex items-center gap-2.5">
-              <span className="size-2 rounded-full bg-primary" />
-              自托管模型配置，不绑定单一供应商
-            </li>
+          <ul className="hidden space-y-2 text-sm text-subtle lg:block">
+            <li>· {zhCN.auth.heroPoint1}</li>
+            <li>· {zhCN.auth.heroPoint2}</li>
+            <li>· {zhCN.auth.heroPoint3}</li>
           </ul>
         </header>
 
         <section
           aria-labelledby="auth-title"
-          className="glass-pane mx-auto flex w-full max-w-md flex-col gap-6 rounded-[28px] p-7 sm:p-9"
+          className="mx-auto flex w-full max-w-[400px] flex-col gap-6 liquid-surface motion-arrive rounded-xl border p-7 sm:p-8"
         >
           <div>
-            <h2 id="auth-title" className="text-2xl font-bold text-ink">
-              {register ? "创建账户" : "欢迎回来"}
+            <h2 id="auth-title" className="text-xl font-bold text-ink">
+              {register ? zhCN.auth.registerTitle : zhCN.auth.welcomeBack}
             </h2>
             <p className="mt-1 text-sm text-subtle">
-              {register
-                ? "填写资料即可开始你的协作空间。"
-                : "登录以进入你的 FlockAI 工作区。"}
+              {register ? zhCN.auth.registerSub : zhCN.auth.loginSub}
             </p>
           </div>
           <AuthForm register={register} />
           <p className="text-center text-sm text-subtle">
-            {register ? "已有账户？" : "还没有账户？"}{" "}
+            {register ? zhCN.auth.hasAccount : zhCN.auth.noAccount}{" "}
             <Link
               className="font-semibold text-brand-text hover:underline"
               href={register ? "/login" : "/register"}
             >
-              {register ? "直接登录" : "创建账户"}
+              {register ? zhCN.auth.goLogin : zhCN.auth.goRegister}
             </Link>
           </p>
         </section>

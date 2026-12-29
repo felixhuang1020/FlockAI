@@ -74,7 +74,79 @@ export function readImConfig(env: Record<string, string | undefined>) {
     writesPerMinute: limit("IM_WRITES_PER_MINUTE", 120, 10000),
     socketsPerActor: limit("IM_SOCKETS_PER_ACTOR", 8, 32),
     maxSockets: limit("IM_MAX_SOCKETS", 256, 4096),
+    recallWindowHours: limit("IM_RECALL_WINDOW_HOURS", 72, 720),
   }
 }
 
 export type ImConfig = ReturnType<typeof readImConfig>
+
+export function readAttachmentLimits(env: Record<string, string | undefined>) {
+  function bounded(key: string, fallback: number, min: number, max: number) {
+    const value = Number(env[key] ?? fallback)
+    if (!Number.isSafeInteger(value) || value < min || value > max)
+      throw new Error(`${key} must be an integer between ${min} and ${max}`)
+    return value
+  }
+  return {
+    maxBytes: bounded(
+      "ATTACHMENT_MAX_BYTES",
+      10 * 1024 * 1024,
+      1024,
+      50 * 1024 * 1024,
+    ),
+    maxPerMessage: bounded("ATTACHMENT_MAX_PER_MESSAGE", 4, 1, 10),
+    uploadUrlTtlSeconds: bounded("S3_UPLOAD_URL_TTL_SECONDS", 300, 60, 900),
+    downloadUrlTtlSeconds: bounded("S3_DOWNLOAD_URL_TTL_SECONDS", 60, 15, 600),
+    downloadsPerMinute: bounded(
+      "ATTACHMENT_DOWNLOADS_PER_MINUTE",
+      600,
+      10,
+      100_000,
+    ),
+  }
+}
+
+export type AttachmentLimits = ReturnType<typeof readAttachmentLimits>
+
+export function readS3Config(env: Record<string, string | undefined>) {
+  const keys = [
+    "S3_ENDPOINT",
+    "S3_BUCKET",
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+  ] as const
+  if (keys.every((key) => !env[key])) return null
+  for (const key of keys) {
+    if (!env[key]?.trim())
+      throw new Error(`${key} is required when S3 is enabled`)
+  }
+  const endpoint = URL.parse(env.S3_ENDPOINT ?? "")
+  const publicEndpoint = URL.parse(
+    env.S3_PUBLIC_ENDPOINT ?? env.S3_ENDPOINT ?? "",
+  )
+  if (
+    !endpoint ||
+    !["http:", "https:"].includes(endpoint.protocol) ||
+    !publicEndpoint ||
+    !["http:", "https:"].includes(publicEndpoint.protocol)
+  ) {
+    throw new Error(
+      "S3_ENDPOINT and S3_PUBLIC_ENDPOINT must be HTTP or HTTPS URLs",
+    )
+  }
+  const bucket = env.S3_BUCKET?.trim() ?? ""
+  const accessKeyId = env.S3_ACCESS_KEY_ID?.trim() ?? ""
+  const secretAccessKey = env.S3_SECRET_ACCESS_KEY?.trim() ?? ""
+  if (!/^[a-z0-9][a-z0-9.-]{2,62}$/.test(bucket))
+    throw new Error("S3_BUCKET must be a valid S3 bucket name")
+  if (!accessKeyId || !secretAccessKey)
+    throw new Error("S3 credentials must not be blank")
+  return {
+    endpoint: endpoint.origin,
+    publicEndpoint: publicEndpoint.origin,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    region: env.S3_REGION?.trim() || "us-east-1",
+  }
+}

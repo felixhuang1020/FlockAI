@@ -1,0 +1,15 @@
+.git
+.idea
+backups
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+test-results
+playwright-report
+.env
+.env.*
+!.env.example
+docs/UI-NOTES.md

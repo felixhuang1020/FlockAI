@@ -1,0 +1,28 @@
+{
+	skip_install_trust
+	http_port 8080
+	https_port 8443
+}
+
+{$APP_ORIGIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	handle /api/* {
+		reverse_proxy server:3001 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+{$S3_PUBLIC_ENDPOINT} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+	}
+	reverse_proxy rustfs:9000
+}

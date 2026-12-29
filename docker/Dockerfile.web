@@ -1,0 +1,36 @@
+FROM oven/bun:1.4.5 AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY apps/server/package.json apps/server/
+COPY apps/worker/package.json apps/worker/
+COPY apps/web/package.json apps/web/
+COPY packages/agent/package.json packages/agent/
+COPY packages/auth/package.json packages/auth/
+COPY packages/database/package.json packages/database/
+COPY packages/im/package.json packages/im/
+COPY packages/protocol/package.json packages/protocol/
+COPY packages/sdk/package.json packages/sdk/
+COPY packages/shared/package.json packages/shared/
+COPY packages/tools/package.json packages/tools/
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --cache-dir=/root/.bun/install/cache
+COPY tsconfig.json ./
+COPY apps/web apps/web
+COPY packages/protocol packages/protocol
+COPY packages/sdk packages/sdk
+COPY packages/shared packages/shared
+
+ARG INTERNAL_API_ORIGIN=http://server:3001
+ARG NEXT_PUBLIC_API_ORIGIN
+ENV INTERNAL_API_ORIGIN=${INTERNAL_API_ORIGIN} NEXT_PUBLIC_API_ORIGIN=${NEXT_PUBLIC_API_ORIGIN} NEXT_TELEMETRY_DISABLED=1
+RUN bun --filter @flockai/web build && \
+    find apps/web/.next/standalone \( -name sharp -o -name "@img" -o -name "sharp@*" -o -name "@img+*" \) -prune -exec rm -rf {} +
+
+FROM oven/bun:1.4.5 AS runtime
+WORKDIR /app
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
+COPY --from=build /app/apps/web/.next/standalone ./
+COPY --from=build /app/apps/web/.next/static ./apps/web/.next/static
+USER bun
+EXPOSE 3000
+CMD ["bun", "apps/web/server.js"]

@@ -4,10 +4,20 @@ import {
   openDatabase,
   openReadinessProbe,
 } from "@flockai/database"
-import { createIm } from "@flockai/im"
+import {
+  createAttachmentService,
+  createIm,
+  createS3AttachmentStorage,
+} from "@flockai/im"
 import { websocket } from "@hono/bun"
 import { createApp } from "./app"
-import { readAuthConfig, readImConfig, readServerConfig } from "./config"
+import {
+  readAttachmentLimits,
+  readAuthConfig,
+  readImConfig,
+  readS3Config,
+  readServerConfig,
+} from "./config"
 import { createRealtime } from "./realtime"
 
 const { appOrigin, port } = readServerConfig(process.env)
@@ -18,6 +28,19 @@ const auth = createAuth(database.db, authOrigin, secret, limits)
 const im = createIm(database.db)
 const agentViews = createAgentChatView(database.db)
 const imLimits = readImConfig(process.env)
+const attachmentLimits = readAttachmentLimits(process.env)
+const s3Config = readS3Config(process.env)
+const s3Storage = s3Config
+  ? createS3AttachmentStorage({ ...s3Config, appOrigin })
+  : undefined
+// init / storage:init owns explicit CORS setup; startup only creates a missing bucket.
+if (s3Storage && !(await s3Storage.checkBucket()))
+  await s3Storage.ensureBucket()
+const attachmentService = createAttachmentService(database.db, s3Storage, {
+  maxBytes: attachmentLimits.maxBytes,
+  uploadUrlTtlSeconds: attachmentLimits.uploadUrlTtlSeconds,
+  downloadUrlTtlSeconds: attachmentLimits.downloadUrlTtlSeconds,
+})
 const realtime = createRealtime({
   auth,
   db: database.db,
@@ -27,9 +50,24 @@ const realtime = createRealtime({
 })
 const app = createApp(
   appOrigin,
-  readiness.check,
+  async () => {
+    await readiness.check()
+    if (s3Storage && !(await s3Storage.checkBucket()))
+      throw new Error("Object storage bucket is not ready")
+  },
   { auth, db: database.db },
-  { im, realtime, limits: imLimits },
+  {
+    im,
+    realtime,
+    limits: imLimits,
+    attachments: { service: attachmentService, limits: attachmentLimits },
+    modelConnections: {
+      ...(process.env.MODEL_CREDENTIALS_SECRET?.trim()
+        ? { masterSecret: process.env.MODEL_CREDENTIALS_SECRET.trim() }
+        : {}),
+      allowPrivateBaseUrl: process.env.MODEL_ALLOW_PRIVATE_BASE_URL === "true",
+    },
+  },
 )
 let delivery: Promise<void> | undefined
 let retryDeliveryAt = 0
@@ -68,7 +106,7 @@ const outboxTimer = setInterval(() => {
 }, 250)
 
 const server = Bun.serve({
-  hostname: "127.0.0.1",
+  hostname: process.env.SERVER_HOST ?? "127.0.0.1",
   port,
   fetch: app.fetch,
   websocket: {

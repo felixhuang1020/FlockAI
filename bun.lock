@@ -23,10 +23,12 @@
     "apps/server": {
       "name": "@flockai/server",
       "dependencies": {
+        "@flockai/agent": "workspace:*",
         "@flockai/auth": "workspace:*",
         "@flockai/database": "workspace:*",
         "@flockai/im": "workspace:*",
         "@flockai/protocol": "workspace:*",
+        "@flockai/shared": "workspace:*",
         "@hono/bun": "1.0.3",
         "hono": "5.0.6",
         "zod": "4.6.7",
@@ -62,6 +64,7 @@
         "@flockai/agent": "workspace:*",
         "@flockai/database": "workspace:*",
         "@flockai/protocol": "workspace:*",
+        "@flockai/shared": "workspace:*",
         "@flockai/tools": "workspace:*",
         "bullmq": "6.9.3",
         "ioredis": "6.2.0",
@@ -73,6 +76,7 @@
         "@ai-sdk/anthropic": "4.0.129",
         "@ai-sdk/openai": "4.0.145",
         "@flockai/protocol": "workspace:*",
+        "@flockai/shared": "workspace:*",
         "@flockai/tools": "workspace:*",
         "ai": "7.1.21",
         "zod": "4.6.7",

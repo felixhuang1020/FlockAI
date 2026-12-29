@@ -4,13 +4,17 @@
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/index.ts",
-    "build": "bun build src/index.ts --target bun --outdir dist"
+    "build": "bun build src/index.ts src/init-storage.ts src/cleanup-attachments.ts --target bun --outdir dist && bun build ../../packages/database/src/migrate.ts --target bun --outdir dist",
+    "storage:init": "bun src/init-storage.ts",
+    "attachments:cleanup": "bun src/cleanup-attachments.ts"
   },
   "dependencies": {
+    "@flockai/agent": "workspace:*",
     "@flockai/auth": "workspace:*",
     "@flockai/database": "workspace:*",
     "@flockai/im": "workspace:*",
     "@flockai/protocol": "workspace:*",
+    "@flockai/shared": "workspace:*",
     "@hono/bun": "1.0.3",
     "hono": "5.0.6",
     "zod": "4.6.7"

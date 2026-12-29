@@ -1,6 +1,12 @@
-import type { AgentConfiguration, AgentFailure } from "@flockai/protocol"
+import type {
+  AgentColor,
+  AgentProposalPayload,
+  AgentConfiguration,
+  AgentFailure,
+} from "@flockai/protocol"
 import { sql } from "drizzle-orm"
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -122,6 +128,20 @@ export const conversations = flockai.table(
     participantLowId: uuid("participant_low_id").references(() => actors.id),
     participantHighId: uuid("participant_high_id").references(() => actors.id),
     title: text("title"),
+    announcement: text("announcement"),
+    avatarAttachmentId: uuid("avatar_attachment_id").references(
+      (): AnyPgColumn => attachments.id,
+    ),
+    invitePolicy: text("invite_policy", {
+      enum: ["admins", "all"],
+    })
+      .notNull()
+      .default("admins"),
+    editInfoPolicy: text("edit_info_policy", {
+      enum: ["admins", "all"],
+    })
+      .notNull()
+      .default("admins"),
     lastActivityAt: timestamp("last_activity_at", {
       withTimezone: true,
       precision: 3,
@@ -144,6 +164,18 @@ export const conversations = flockai.table(
        and ${table.participantLowId} < ${table.participantHighId})
       or (${table.type} = 'group' and ${table.title} is not null
        and ${table.participantLowId} is null and ${table.participantHighId} is null)`,
+    ),
+    check(
+      "conversations_announcement_len",
+      sql`${table.announcement} is null or char_length(${table.announcement}) <= 500`,
+    ),
+    check(
+      "conversations_invite_policy",
+      sql`${table.invitePolicy} in ('admins', 'all')`,
+    ),
+    check(
+      "conversations_edit_info_policy",
+      sql`${table.editInfoPolicy} in ('admins', 'all')`,
     ),
   ],
 )
@@ -169,6 +201,10 @@ export const conversationMembers = flockai.table(
       .notNull()
       .default(sql`0`),
     membershipVersion: integer("membership_version").notNull().default(1),
+    pinnedAt: time("pinned_at"),
+    isMuted: boolean("is_muted").notNull().default(false),
+    archivedAt: time("archived_at"),
+    markedUnread: boolean("marked_unread").notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.conversationId, table.actorId] }),
@@ -203,6 +239,11 @@ export const messages = flockai.table(
       .notNull()
       .default("plain"),
     replyToMessageId: uuid("reply_to_message_id"),
+    status: text("status", { enum: ["completed", "recalled"] })
+      .notNull()
+      .default("completed"),
+    recalledAt: time("recalled_at"),
+    forwarded: boolean("forwarded").notNull().default(false),
     createdAt: time("created_at").notNull().defaultNow(),
   },
   (table) => [
@@ -228,6 +269,10 @@ export const messages = flockai.table(
     }),
     check("messages_positive_seq", sql`${table.seq} > 0`),
     check("messages_format", sql`${table.format} in ('plain','markdown')`),
+    check(
+      "messages_status",
+      sql`${table.status} in ('completed','recalled') and ((${table.status} = 'completed' and ${table.recalledAt} is null) or (${table.status} = 'recalled' and ${table.recalledAt} is not null and ${table.text} = ''))`,
+    ),
   ],
 )
 
@@ -254,6 +299,121 @@ export const messageMentions = flockai.table(
   ],
 )
 
+export const attachments = flockai.table(
+  "attachments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    uploaderActorId: uuid("uploader_actor_id")
+      .notNull()
+      .references(() => actors.id),
+    conversationId: uuid("conversation_id"),
+    messageId: uuid("message_id"),
+    position: integer("position").notNull().default(0),
+    objectKey: text("object_key").notNull().unique(),
+    fileName: text("file_name").notNull(),
+    declaredMime: text("declared_mime").notNull(),
+    declaredSize: integer("declared_size").notNull(),
+    purpose: text("purpose", { enum: ["chat", "avatar"] })
+      .notNull()
+      .default("chat"),
+    sizeBytes: integer("size_bytes"),
+    mimeType: text("mime_type"),
+    state: text("state", { enum: ["pending", "ready", "rejected"] })
+      .notNull()
+      .default("pending"),
+    createdAt: time("created_at").notNull().defaultNow(),
+    completedAt: time("completed_at"),
+  },
+  (table) => [
+    index("attachments_uploader_idx").on(
+      table.uploaderActorId,
+      table.createdAt,
+    ),
+    uniqueIndex("attachments_message_position_idx")
+      .on(table.messageId, table.position)
+      .where(sql`${table.messageId} is not null`),
+    foreignKey({
+      name: "attachments_message_fk",
+      columns: [table.conversationId, table.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }),
+    check(
+      "attachments_state",
+      sql`${table.state} in ('pending','ready','rejected')`,
+    ),
+    check("attachments_declared_size", sql`${table.declaredSize} > 0`),
+    check("attachments_purpose", sql`${table.purpose} in ('chat','avatar')`),
+    check(
+      "attachments_binding",
+      sql`(${table.messageId} is null and ${table.conversationId} is null) or (${table.messageId} is not null and ${table.conversationId} is not null and ${table.state} = 'ready')`,
+    ),
+  ],
+)
+
+export const messageReactions = flockai.table(
+  "message_reactions",
+  {
+    conversationId: uuid("conversation_id").notNull(),
+    messageId: uuid("message_id").notNull(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => actors.id),
+    emoji: text("emoji").notNull(),
+    createdAt: time("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.messageId, table.actorId, table.emoji],
+    }),
+    index("message_reactions_conversation_idx").on(
+      table.conversationId,
+      table.messageId,
+    ),
+    foreignKey({
+      name: "message_reactions_message_fk",
+      columns: [table.conversationId, table.messageId],
+      foreignColumns: [messages.conversationId, messages.id],
+    }),
+    check(
+      "message_reactions_emoji_len",
+      sql`char_length(${table.emoji}) between 1 and 16`,
+    ),
+  ],
+)
+
+export const groupNotices = flockai.table(
+  "group_notices",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id),
+    boundarySeq: bigint("boundary_seq", { mode: "bigint" }).notNull(),
+    actorId: uuid("actor_id").references(() => actors.id),
+    type: text("type", {
+      enum: [
+        "group.created",
+        "member.invited",
+        "member.removed",
+        "group.updated",
+      ],
+    }).notNull(),
+    text: text("text").notNull(),
+    createdAt: time("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("group_notices_conv_idx").on(
+      table.conversationId,
+      table.boundarySeq,
+      table.createdAt,
+    ),
+    check(
+      "group_notices_text_len",
+      sql`char_length(${table.text}) between 1 and 300`,
+    ),
+  ],
+)
+
 export const outboxEvents = flockai.table(
   "outbox_events",
   {
@@ -261,7 +421,10 @@ export const outboxEvents = flockai.table(
     type: text("type", {
       enum: [
         "conversation.created",
+        "conversation.updated",
         "message.created",
+        "message.updated",
+        "reaction.updated",
         "member.updated",
         "receipt.updated",
       ],
@@ -281,8 +444,8 @@ export const outboxEvents = flockai.table(
     check(
       "outbox_event_type",
       sql`
-    (${table.type} in ('conversation.created','receipt.updated') and ${table.messageId} is null and ${table.targetActorId} is null)
-    or (${table.type} = 'message.created' and ${table.messageId} is not null and ${table.targetActorId} is null)
+    (${table.type} in ('conversation.created','conversation.updated','receipt.updated') and ${table.messageId} is null and ${table.targetActorId} is null)
+    or (${table.type} in ('message.created','message.updated','reaction.updated') and ${table.messageId} is not null and ${table.targetActorId} is null)
     or (${table.type} = 'member.updated' and ${table.messageId} is null and ${table.targetActorId} is not null)`,
     ),
   ],
@@ -330,11 +493,45 @@ export const agents = flockai.table(
       .references(() => users.id),
     configuration: jsonb("configuration").$type<AgentConfiguration>().notNull(),
     enabled: boolean("enabled").notNull().default(true),
-    avatar: text("avatar", { enum: ["orbit", "spark", "leaf"] })
+    avatar: text("avatar", {
+      enum: [
+        "orbit",
+        "spark",
+        "leaf",
+        "kite",
+        "arch",
+        "prism",
+        "ripple",
+        "peak",
+      ],
+    })
       .notNull()
       .default("orbit"),
+    description: text("description").notNull().default(""),
+    color: text("color").$type<AgentColor>().notNull().default("clay"),
+    avatarAttachmentId: uuid("avatar_attachment_id").references(
+      (): AnyPgColumn => attachments.id,
+    ),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    createdByAgentId: uuid("created_by_agent_id").references(
+      (): AnyPgColumn => agents.id,
+      { onDelete: "set null" },
+    ),
   },
-  (table) => [index("agents_owner_idx").on(table.ownerId)],
+  (table) => [
+    index("agents_owner_idx").on(table.ownerId),
+    uniqueIndex("agents_primary_owner_idx")
+      .on(table.ownerId)
+      .where(sql`${table.isPrimary} = true`),
+    check(
+      "agents_description_length",
+      sql`char_length(${table.description}) <= 120`,
+    ),
+    check(
+      "agents_color_palette",
+      sql`${table.color} in ('clay','fern','fjord','mauve','ochre','slate','rose','teal','indigo','olive')`,
+    ),
+  ],
 )
 
 // Bun SQL with the current Drizzle encoder can persist a JSON object as a JSON string.
@@ -351,6 +548,33 @@ export const agentToolPermissions = flockai.table(
     name: text("name").notNull(),
   },
   (table) => [primaryKey({ columns: [table.agentId, table.name] })],
+)
+
+export const modelConnections = flockai.table(
+  "model_connections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider", {
+      enum: ["openai", "anthropic", "openai-compatible"],
+    }).notNull(),
+    apiProtocol: text("api_protocol", {
+      enum: ["openai-responses", "openai-chat", "anthropic-messages"],
+    }).notNull(),
+    label: text("label").notNull(),
+    baseUrl: text("base_url").notNull(),
+    keyCiphertext: text("key_ciphertext").notNull(),
+    keyIv: text("key_iv").notNull(),
+    keyAuthTag: text("key_auth_tag").notNull(),
+    keyLast4: text("key_last4").notNull(),
+    defaultModel: text("default_model").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: time("created_at").notNull().defaultNow(),
+    updatedAt: time("updated_at").notNull().defaultNow(),
+  },
+  (table) => [index("model_connections_owner_idx").on(table.ownerId)],
 )
 
 export const agentRuns = flockai.table(
@@ -434,6 +658,51 @@ export const agentRuns = flockai.table(
     check(
       "agent_runs_terminal_time",
       sql`(${table.state} in ('completed','failed','cancelled')) = (${table.finishedAt} is not null)`,
+    ),
+  ],
+)
+
+export const agentProposals = flockai.table(
+  "agent_proposals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sourceRunId: uuid("source_run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+    sourceMessageId: uuid("source_message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    payload: jsonb("payload").$type<AgentProposalPayload>().notNull(),
+    status: text("status", {
+      enum: ["pending", "accepted", "dismissed", "expired"],
+    })
+      .notNull()
+      .default("pending"),
+    createdAgentId: uuid("created_agent_id").references(
+      (): AnyPgColumn => agents.id,
+      { onDelete: "set null" },
+    ),
+    expiresAt: time("expires_at").notNull(),
+    proposalHash: text("proposal_hash").notNull(),
+    createdAt: time("created_at").notNull().defaultNow(),
+    updatedAt: time("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("agent_proposals_run_hash_idx").on(
+      table.sourceRunId,
+      table.proposalHash,
+    ),
+    index("agent_proposals_owner_idx").on(table.ownerId, table.createdAt),
+    check(
+      "agent_proposals_status_check",
+      sql`${table.status} in ('pending','accepted','dismissed','expired')`,
+    ),
+    check(
+      "agent_proposals_hash_len",
+      sql`char_length(${table.proposalHash}) = 64`,
     ),
   ],
 )

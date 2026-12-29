@@ -3,17 +3,20 @@
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
-import { cn } from "@/lib/utils"
 import {
   FlockLogo,
+  IconBot,
   IconChat,
   IconMoon,
+  IconSettings,
   IconSun,
   IconUser,
   IconUsers,
 } from "@/components/icons"
 import { SignOut } from "@/features/auth/sign-out"
 import { useChatState } from "@/features/im/chat-state"
+import { useLocale, zhCN } from "@/lib/i18n/zh-cn"
+import { cn } from "@/lib/utils"
 
 export function AppRail() {
   const pathname = usePathname()
@@ -21,16 +24,19 @@ export function AppRail() {
   const view = useChatState((store) => store.view)
   const setView = useChatState((store) => store.setView)
   const [dark, setDark] = useState(false)
+  const locale = useLocale()
 
   useEffect(() => {
-    let stored: string | null = null
+    let theme = "system"
     try {
-      stored = localStorage.getItem("flockai.theme")
+      theme = localStorage.getItem("flockai.theme") ?? "system"
     } catch {
-      stored = null
+      theme = "system"
     }
-    const isDark = stored === "dark"
-    document.documentElement.classList.toggle("dark", isDark)
+    const isDark =
+      theme === "dark" ||
+      (theme === "system" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches)
     setDark(isDark)
   }, [])
 
@@ -41,75 +47,72 @@ export function AppRail() {
     try {
       localStorage.setItem("flockai.theme", next ? "dark" : "light")
     } catch {
-      // Theme still applies for the current page when storage is unavailable.
+      // Theme still applies in memory when storage is blocked.
     }
   }
 
-  function navigate(next: "chat" | "contacts") {
+  function navigate(next: "chat" | "contacts" | "agents") {
     setView(next)
     if (pathname !== "/workspace") router.push("/workspace")
   }
 
-  const chatActive = pathname === "/workspace" && view === "chat"
-  const contactsActive = pathname === "/workspace" && view === "contacts"
+  const isWorkspace = pathname === "/workspace"
+  const items = [
+    { key: "chat" as const, label: zhCN.nav.chat, icon: IconChat },
+    { key: "contacts" as const, label: zhCN.nav.contacts, icon: IconUsers },
+    { key: "agents" as const, label: zhCN.nav.agents, icon: IconBot },
+  ]
 
   return (
     <aside
-      aria-label="主导航"
-      className="glass-pane flex shrink-0 flex-row items-center justify-between rounded-[20px] px-3 py-2 lg:h-full lg:w-[72px] lg:flex-col lg:justify-start lg:rounded-[24px] lg:px-0 lg:pt-4 lg:pb-12"
+      data-locale={locale}
+      aria-label={zhCN.nav.mainLabel}
+      className="relative z-30 flex h-14 shrink-0 flex-row items-center justify-between border-b border-line workspace-rail px-3 lg:h-full lg:w-16 lg:flex-col lg:justify-start lg:border-r lg:border-b-0 lg:px-0 lg:py-3"
     >
       <Link
         href="/workspace"
-        aria-label="工作区"
-        title="FlockAI 工作区"
-        className="shrink-0 rounded-xl transition-transform hover:scale-105"
+        aria-label={zhCN.brand.workspaceTitle}
+        title={zhCN.brand.name}
+        className="shrink-0 rounded-lg"
       >
-        <FlockLogo className="size-8 lg:size-10" />
+        <FlockLogo className="size-8" />
       </Link>
 
       <nav
-        aria-label="工作区入口"
-        className="flex flex-row items-center gap-1.5 lg:mt-8 lg:flex-col lg:gap-3"
+        aria-label={zhCN.nav.workspaceLabel}
+        className="flex flex-row items-center gap-1 lg:mt-6 lg:flex-col lg:gap-1.5"
       >
-        <button
-          type="button"
-          aria-pressed={chatActive}
-          onClick={() => navigate("chat")}
-          title="会话"
-          className={cn(
-            "flex flex-row items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold transition-all duration-150 lg:size-12 lg:flex-col lg:justify-center lg:gap-1 lg:px-0 lg:py-1",
-            chatActive
-              ? "bg-mint-soft text-brand-text shadow-[inset_0_0_0_1px_rgba(8,124,69,0.08)]"
-              : "text-subtle hover:bg-fill-soft hover:text-ink",
-          )}
-        >
-          <IconChat className="size-5" />
-          <span className="text-[11px] leading-none">会话</span>
-        </button>
-        <button
-          type="button"
-          aria-pressed={contactsActive}
-          onClick={() => navigate("contacts")}
-          title="联系人"
-          className={cn(
-            "flex flex-row items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold transition-all duration-150 lg:size-12 lg:flex-col lg:justify-center lg:gap-1 lg:px-0 lg:py-1",
-            contactsActive
-              ? "bg-mint-soft text-brand-text shadow-[inset_0_0_0_1px_rgba(8,124,69,0.08)]"
-              : "text-subtle hover:bg-fill-soft hover:text-ink",
-          )}
-        >
-          <IconUsers className="size-5" />
-          <span className="text-[11px] leading-none">联系人</span>
-        </button>
+        {items.map(({ key, label, icon: Icon }) => {
+          const active = isWorkspace && view === key
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-label={label}
+              aria-pressed={active}
+              onClick={() => navigate(key)}
+              title={label}
+              className={cn(
+                "flex flex-col items-center justify-center gap-0.5 motion-press rounded-xl px-2 py-1 text-[11px] font-medium whitespace-nowrap lg:size-12 lg:gap-1 lg:p-0",
+                active
+                  ? "bg-mint text-brand-text"
+                  : "text-subtle hover:bg-fill-soft hover:text-ink",
+              )}
+            >
+              <Icon className="size-5" />
+              <span className="leading-tight whitespace-nowrap">{label}</span>
+            </button>
+          )
+        })}
       </nav>
 
-      <div className="flex flex-row items-center gap-1 lg:mt-auto lg:flex-col lg:gap-2.5">
+      <div className="flex flex-row items-center gap-0.5 lg:mt-auto lg:flex-col lg:gap-1">
         <button
           type="button"
           onClick={toggleTheme}
-          aria-label={dark ? "切换到浅色模式" : "切换到深色模式"}
-          title={dark ? "浅色模式" : "深色模式"}
-          className="grid size-8 place-items-center rounded-xl text-subtle transition-colors hover:bg-fill-soft hover:text-ink lg:size-9"
+          aria-label={dark ? zhCN.nav.toLight : zhCN.nav.toDark}
+          title={dark ? zhCN.nav.toLight : zhCN.nav.toDark}
+          className="hidden size-10 place-items-center rounded-lg text-subtle transition-colors hover:bg-fill-soft hover:text-ink lg:grid"
         >
           {dark ? (
             <IconSun className="size-[18px]" />
@@ -118,14 +121,29 @@ export function AppRail() {
           )}
         </button>
         <Link
-          href="/profile"
-          aria-label="个人资料"
-          title="个人资料"
+          href="/settings"
+          aria-current={pathname === "/settings" ? "page" : undefined}
+          aria-label={zhCN.nav.settings}
+          title={zhCN.nav.settings}
           className={cn(
-            "grid size-8 place-items-center rounded-full border transition-colors lg:size-9",
+            "grid size-10 place-items-center rounded-lg transition-colors",
+            pathname === "/settings"
+              ? "bg-mint text-brand-text"
+              : "text-subtle hover:bg-fill-soft hover:text-ink",
+          )}
+        >
+          <IconSettings className="size-[19px]" />
+        </Link>
+        <Link
+          href="/profile"
+          aria-current={pathname === "/profile" ? "page" : undefined}
+          aria-label={zhCN.nav.profile}
+          title={zhCN.nav.profile}
+          className={cn(
+            "grid size-10 place-items-center rounded-lg transition-colors",
             pathname === "/profile"
-              ? "border-primary/30 bg-mint-soft text-brand-text"
-              : "border-line-soft bg-fill-soft text-ink hover:bg-mint-soft",
+              ? "bg-mint text-brand-text"
+              : "text-subtle hover:bg-fill-soft hover:text-ink",
           )}
         >
           <IconUser className="size-[18px]" />

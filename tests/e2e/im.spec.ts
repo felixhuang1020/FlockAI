@@ -38,9 +38,7 @@ test("two users share a private conversation and recover messages after a discon
   try {
     await register(bob, "M2 Bob")
     await bob.getByRole("link", { name: "个人资料" }).click()
-    await expect(
-      bob.getByRole("button", { name: "复制 Actor ID" }),
-    ).toBeVisible()
+    await expect(bob.getByRole("button", { name: "复制成员 ID" })).toBeVisible()
     const actorId = await bob.locator("code").textContent()
     if (!actorId) throw new Error("No actor ID shown on profile")
     await bob.getByRole("link", { name: "工作区", exact: true }).click()
@@ -55,8 +53,8 @@ test("two users share a private conversation and recover messages after a discon
     await page.keyboard.press("Escape")
     await expect(newConversation).toBeFocused()
     await newConversation.click()
-    await page.getByText("通过 Actor ID 发起私聊", { exact: true }).click()
-    await page.getByLabel("对方的 Actor ID").fill(actorId)
+    await page.getByText("通过成员 ID 发起私聊", { exact: true }).click()
+    await page.getByLabel("对方的成员 ID").fill(actorId)
     const creation = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/v1/conversations") &&
@@ -76,9 +74,17 @@ test("two users share a private conversation and recover messages after a discon
     await bob.getByRole("button", { name: "M2 Alice" }).click()
 
     await send(page, "Alice 已上线")
-    await expect(bob.getByText("Alice 已上线", { exact: true })).toBeVisible()
+    await expect(
+      bob
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("Alice 已上线", { exact: true }),
+    ).toBeVisible()
     await send(bob, "Bob 已收到")
-    await expect(page.getByText("Bob 已收到", { exact: true })).toBeVisible()
+    await expect(
+      page
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("Bob 已收到", { exact: true }),
+    ).toBeVisible()
 
     blocked = true
     disconnect?.()
@@ -88,9 +94,11 @@ test("two users share a private conversation and recover messages after a discon
     await expect(
       page.locator("li[data-seq]").filter({ hasText: "离线期间第二条" }),
     ).toBeVisible()
-    await expect(bob.getByText("离线期间第一条", { exact: true })).toHaveCount(
-      0,
-    )
+    await expect(
+      bob
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("离线期间第一条", { exact: true }),
+    ).toHaveCount(0)
     blocked = false
 
     await expect(bob.getByText("实时连接正常")).toBeVisible({ timeout: 15_000 })
@@ -101,9 +109,11 @@ test("two users share a private conversation and recover messages after a discon
         items.map((item) => item.getAttribute("data-seq")),
       ),
     ).toEqual(["1", "2", "3", "4"])
-    await expect(bob.getByText("离线期间第一条", { exact: true })).toHaveCount(
-      1,
-    )
+    await expect(
+      bob
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("离线期间第一条", { exact: true }),
+    ).toHaveCount(1)
 
     const ids: string[] = []
     await page.route("**/api/v1/conversations/*/messages", async (route) => {
@@ -118,7 +128,11 @@ test("two users share a private conversation and recover messages after a discon
       page.locator("li[data-seq]").filter({ hasText: "测试重试" }),
     ).toHaveCount(0)
     await page.getByRole("button", { name: "重试发送" }).click()
-    await expect(bob.getByText("测试重试", { exact: true })).toHaveCount(1)
+    await expect(
+      bob
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("测试重试", { exact: true }),
+    ).toHaveCount(1)
     expect(ids).toHaveLength(2)
     expect(ids[0]).toBe(ids[1])
 

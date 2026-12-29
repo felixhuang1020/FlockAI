@@ -69,3 +69,21 @@ describe("health endpoints", () => {
     expect(apiErrorSchema.parse(await response.json()).code).toBe("NOT_FOUND")
   })
 })
+
+describe("security response headers and error redaction", () => {
+  test("sets hardening headers and redacts unexpected exception details", async () => {
+    const app = createApp(origin, async () => {})
+    app.get("/api/v1/test-throw", () => {
+      throw new Error("postgres://secret-user:secret-pass@internal:5432/db")
+    })
+    const response = await app.request("/api/v1/test-throw")
+    expect(response.status).toBe(500)
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY")
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer")
+    const raw = await response.text()
+    expect(raw).not.toContain("secret-pass")
+    expect(raw).not.toContain("postgres://")
+    expect(apiErrorSchema.parse(JSON.parse(raw)).code).toBe("INTERNAL_ERROR")
+  })
+})

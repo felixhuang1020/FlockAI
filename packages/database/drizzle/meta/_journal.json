@@ -57,6 +57,62 @@
       "when": 1798461333729,
       "tag": "0007_m6_agent_group_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798466918629,
+      "tag": "0008_m7_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798471786423,
+      "tag": "0009_m7_5_chat_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798500721310,
+      "tag": "0010_m7_5_outbox_check_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798505894983,
+      "tag": "0011_m7_6_model_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798511780216,
+      "tag": "0012_ms6_agent_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798523022908,
+      "tag": "0013_ms6_group_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798531227704,
+      "tag": "0014_ms7_1_primary_bot",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798532872657,
+      "tag": "0015_ms7_2_agent_proposals",
+      "breakpoints": true
     }
   ]
 }

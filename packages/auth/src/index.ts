@@ -10,6 +10,10 @@ export function createAuth(
   origin: string,
   secret: string,
   limits = defaultAuthLimits,
+  extraCustomRules: Record<
+    string,
+    { window: number; max: number } | false
+  > = {},
 ) {
   return betterAuth({
     appName: "FlockAI",
@@ -35,6 +39,7 @@ export function createAuth(
         "/sign-up/email": { window: limits.windowSeconds, max: limits.signUp },
         "/sign-in/email": { window: limits.windowSeconds, max: limits.signIn },
         "/sign-out": false,
+        ...extraCustomRules,
       },
     },
     logger: { disabled: true },

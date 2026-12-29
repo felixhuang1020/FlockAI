@@ -1,0 +1,260 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-server-build: &server-build
+  context: .
+  dockerfile: docker/Dockerfile.server
+
+x-common-db-env: &common-db-env
+  DATABASE_URL: postgresql://flockai:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/flockai
+
+services:
+  postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flockai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: flockai
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "flockai", "-d", "flockai"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    cpus: 2.0
+    mem_limit: 2g
+    logging: *default-logging
+
+  redis:
+    image: redis:7.4.9-alpine
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory-policy",
+        "noeviction",
+        "--requirepass",
+        "${REDIS_PASSWORD:?Set REDIS_PASSWORD}",
+      ]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep PONG",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    cpus: 1.0
+    mem_limit: 1g
+    logging: *default-logging
+
+  rustfs:
+    image: rustfs/rustfs:1.1.0
+    restart: unless-stopped
+    command: ["rustfs", "/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY}
+      RUSTFS_VOLUMES: /data
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    cpus: 2.0
+    mem_limit: 2g
+    logging: *default-logging
+
+  init:
+    build: *server-build
+    restart: "no"
+    command: ["sh", "-c", "bun dist/migrate.js && bun dist/init-storage.js"]
+    environment:
+      <<: *common-db-env
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${APP_ORIGIN}
+      S3_ENDPOINT: http://rustfs:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:?Set S3_PUBLIC_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET:-flockai-uploads}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    logging: *default-logging
+
+  server:
+    build: *server-build
+    restart: unless-stopped
+    command: ["bun", "dist/index.js"]
+    environment:
+      <<: *common-db-env
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "3001"
+      APP_ORIGIN: ${APP_ORIGIN}
+      BETTER_AUTH_URL: ${APP_ORIGIN}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      S3_ENDPOINT: http://rustfs:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET:-flockai-uploads}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      AGENT_MODELS: ${AGENT_MODELS:-[]}
+      MODEL_CREDENTIALS_SECRET: ${MODEL_CREDENTIALS_SECRET:-}
+      MODEL_ALLOW_PRIVATE_BASE_URL: ${MODEL_ALLOW_PRIVATE_BASE_URL:-false}
+      AUTH_SIGN_UP_LIMIT: ${AUTH_SIGN_UP_LIMIT:-10}
+      AUTH_SIGN_IN_LIMIT: ${AUTH_SIGN_IN_LIMIT:-20}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          'const r = await fetch("http://127.0.0.1:3001/api/v1/readyz"); process.exit(r.ok ? 0 : 1)',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    cpus: 2.0
+    mem_limit: 2g
+    stop_grace_period: 20s
+    logging: *default-logging
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    restart: unless-stopped
+    command: ["bun", "dist/index.js"]
+    environment:
+      <<: *common-db-env
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      AGENT_MODELS: ${AGENT_MODELS:-[]}
+      MODEL_CREDENTIALS_SECRET: ${MODEL_CREDENTIALS_SECRET:-}
+      MODEL_ALLOW_PRIVATE_BASE_URL: ${MODEL_ALLOW_PRIVATE_BASE_URL:-false}
+      AGENT_LIMITS: ${AGENT_LIMITS:-{}}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          'import { readFileSync } from "node:fs"; process.exit(readFileSync("/proc/1/cmdline", "utf8").includes("dist/index.js") ? 0 : 1)',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    cpus: 2.0
+    mem_limit: 2g
+    stop_grace_period: 35s
+    logging: *default-logging
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        INTERNAL_API_ORIGIN: http://server:3001
+        NEXT_PUBLIC_API_ORIGIN: ${APP_ORIGIN}
+    restart: unless-stopped
+    command: ["bun", "apps/web/server.js"]
+    environment:
+      INTERNAL_API_ORIGIN: http://server:3001
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          'const r = await fetch("http://127.0.0.1:3000/login"); process.exit(r.ok ? 0 : 1)',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    cpus: 1.0
+    mem_limit: 1g
+    stop_grace_period: 15s
+    logging: *default-logging
+
+  caddy:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.caddy
+    restart: unless-stopped
+    cap_drop: [ALL]
+    ports:
+      - "${HTTP_PORT:-80}:8080"
+      - "${HTTPS_PORT:-443}:8443"
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT}
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:2019/config/",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    cpus: 1.0
+    mem_limit: 512m
+    stop_grace_period: 10s
+    logging: *default-logging
+
+volumes:
+  postgres-data:
+  redis-data:
+  rustfs-data:
+  caddy-data:
+  caddy-config:

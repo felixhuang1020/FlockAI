@@ -268,39 +268,34 @@ test("two humans and two Agents collaborate in one group with @mention, shared s
     })
     await expect(submitGroup).toBeDisabled()
     await dialog
-      .getByRole("checkbox", { name: "确认群 Agent 数据告知" })
+      .getByRole("checkbox", { name: "确认群内智能体数据告知" })
       .check()
     await expect(submitGroup).toBeEnabled()
     await submitGroup.click()
     await expect(page.getByRole("heading", { name: groupName })).toBeVisible()
     await expect(
-      page
-        .getByText("Agent 被明确 @ 时，会读取触发消息", { exact: false })
-        .first(),
+      page.getByText("群内智能体只在被 @ 时回复", { exact: false }).first(),
     ).toBeVisible()
 
     // Bob sees the AI notice and adds his own Beta Agent from group info.
     await bob.getByRole("button", { name: groupName }).click()
     await expect(bob.getByRole("heading", { name: groupName })).toBeVisible()
     await expect(
-      bob
-        .getByText("Agent 被明确 @ 时，会读取触发消息", { exact: false })
-        .first(),
+      bob.getByText("群内智能体只在被 @ 时回复", { exact: false }).first(),
     ).toBeVisible()
     await bob.getByRole("button", { name: "群信息", exact: true }).click()
-    await bob.locator("summary").filter({ hasText: "群成员" }).click()
     await expect(
-      bob.getByRole("combobox", { name: "选择我的 Agent" }),
+      bob.getByRole("combobox", { name: "选择我的智能体" }),
     ).toBeVisible()
     await bob
-      .getByRole("combobox", { name: "选择我的 Agent" })
+      .getByRole("combobox", { name: "选择我的智能体" })
       .selectOption({ label: betaName })
-    const addAgentButton = bob.getByRole("button", { name: "添加 Agent" })
+    const addAgentButton = bob.getByRole("button", { name: "添加智能体" })
     await expect(addAgentButton).toBeDisabled()
-    await bob.getByRole("checkbox", { name: "确认群 Agent 数据告知" }).check()
+    await bob.getByRole("checkbox", { name: "确认群内智能体数据告知" }).check()
     await addAgentButton.click()
     await expect(
-      bob.getByRole("listitem").filter({ hasText: `${betaName} · Agent` }),
+      bob.getByRole("listitem").filter({ hasText: `${betaName} · 智能体` }),
     ).toBeVisible()
     await bob.getByRole("button", { name: "群信息", exact: true }).click()
 
@@ -393,7 +388,7 @@ test("two humans and two Agents collaborate in one group with @mention, shared s
     // Bob's Beta fails then retry succeeds; Alice sees shared result without retry button while running/failed.
     await bob.getByRole("button", { name: "提及成员" }).click()
     await bob.getByRole("button", { name: `提及 ${betaName}` }).click()
-    await send(bob, "Beta任务-重试")
+    await send(bob, `@${betaName} Beta任务-重试`)
     await expect(
       bob
         .locator("li[data-run-id]")
@@ -423,7 +418,7 @@ test("two humans and two Agents collaborate in one group with @mention, shared s
     // Cross-owner mention: Bob mentions Alice's Alpha and cancels his own triggered run.
     await bob.getByRole("button", { name: "提及成员" }).click()
     await bob.getByRole("button", { name: `提及 ${alphaName}` }).click()
-    await send(bob, "Alpha待取消")
+    await send(bob, `@${alphaName} Alpha待取消`)
     await expect(
       page.locator("li[data-run-id]").filter({ hasText: "取消前临时片段" }),
     ).toBeVisible()
@@ -445,7 +440,7 @@ test("two humans and two Agents collaborate in one group with @mention, shared s
     ).items.length
     await page.getByRole("button", { name: "提及成员" }).click()
     await page.getByRole("button", { name: `提及 ${bobName}` }).click()
-    await send(page, "请真人 Bob 确认")
+    await send(page, `@${bobName} 请真人 Bob 确认`)
     await expect(bob.getByText("提到了你", { exact: true })).toBeVisible()
     expect(
       (await (await bob.request.get(agentRunsUrl)).json()).items.length,
@@ -453,10 +448,9 @@ test("two humans and two Agents collaborate in one group with @mention, shared s
 
     // Remove Beta (Bob's Agent) from group by owner Alice; subsequent mentions to Beta are rejected.
     await page.getByRole("button", { name: "群信息", exact: true }).click()
-    await page.locator("summary").filter({ hasText: "群成员" }).click()
     await page.getByRole("button", { name: `移除 ${betaName}` }).click()
     await expect(
-      page.getByRole("listitem").filter({ hasText: `${betaName} · Agent` }),
+      page.getByRole("listitem").filter({ hasText: `${betaName} · 智能体` }),
     ).toHaveCount(0)
     const mentionRemoved = await page.request.post(
       `/api/v1/conversations/${groupId}/messages`,
@@ -481,7 +475,11 @@ test("two humans and two Agents collaborate in one group with @mention, shared s
     await expect(
       page.locator("li[data-seq]").filter({ hasText: "Bob移除后的消息" }),
     ).toHaveCount(1)
-    await expect(bob.getByText("Bob移除后的消息")).toHaveCount(0)
+    await expect(
+      bob
+        .getByRole("list", { name: "消息时间轴" })
+        .getByText("Bob移除后的消息"),
+    ).toHaveCount(0)
   } finally {
     const store = createAgentRunStore(db)
     const sql = new SQL(testDatabaseUrl())

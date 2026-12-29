@@ -2,8 +2,9 @@
 
 import { authPath } from "@flockai/protocol"
 import { useState } from "react"
-import { Button } from "@/components/ui/button"
 import { IconLogout } from "@/components/icons"
+import { Button } from "@/components/ui/button"
+import { zhCN } from "@/lib/i18n/zh-cn"
 import { writeAccount } from "./client"
 
 export function SignOut({ compact = false }: { compact?: boolean }) {
@@ -21,7 +22,7 @@ export function SignOut({ compact = false }: { compact?: boolean }) {
       }
       setError(result.message)
     } catch {
-      setError("退出失败，请重试。")
+      setError(zhCN.auth.signOutFailed)
     }
     setPending(false)
   }
@@ -33,9 +34,9 @@ export function SignOut({ compact = false }: { compact?: boolean }) {
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="rounded-xl text-subtle hover:text-destructive"
-          aria-label={pending ? "正在退出…" : "退出登录"}
-          title="退出登录"
+          className="size-10 rounded-lg text-subtle hover:text-destructive"
+          aria-label={zhCN.nav.signOut}
+          title={zhCN.nav.signOut}
           onClick={signOut}
           disabled={pending}
         >
@@ -43,7 +44,7 @@ export function SignOut({ compact = false }: { compact?: boolean }) {
         </Button>
         {error && (
           <p
-            className="popover-surface absolute bottom-12 left-1/2 z-50 w-36 -translate-x-1/2 rounded-xl p-2 text-center text-xs text-destructive"
+            className="popover-surface absolute bottom-12 left-1/2 z-50 w-36 -translate-x-1/2 rounded-lg p-2 text-center text-xs text-destructive"
             role="alert"
           >
             {error}
@@ -58,10 +59,11 @@ export function SignOut({ compact = false }: { compact?: boolean }) {
       <Button
         type="button"
         variant="outline"
+        className="rounded-lg"
         onClick={signOut}
         disabled={pending}
       >
-        {pending ? "正在退出…" : "退出登录"}
+        {pending ? zhCN.common.saving : zhCN.nav.signOut}
       </Button>
       {error && (
         <p className="text-sm text-destructive" role="alert">

@@ -1,7 +1,10 @@
-import { modelResolver } from "@flockai/agent"
 import { createAgentRunStore, openDatabase } from "@flockai/database"
-import { agentLimitsSchema } from "@flockai/protocol"
+import {
+  agentLimitsSchema,
+  platformModelCatalogSchema,
+} from "@flockai/protocol"
 import { createAgentWorker } from "./worker"
+import { createWorkerModelResolver } from "./resolve-model"
 
 async function main() {
   const redis = URL.parse(process.env.REDIS_URL ?? "redis://127.0.0.1:56379")
@@ -22,7 +25,22 @@ async function main() {
     store,
     redisUrl: redis.href,
     limits,
-    resolveModel: modelResolver(process.env),
+    resolveModel: createWorkerModelResolver({
+      db: database.db,
+      env: process.env,
+      masterSecret: process.env.MODEL_CREDENTIALS_SECRET?.trim() || undefined,
+      allowPrivateBaseUrl: process.env.MODEL_ALLOW_PRIVATE_BASE_URL === "true",
+    }),
+    proposalContext: {
+      db: database.db,
+      catalog: platformModelCatalogSchema
+        .max(32)
+        .parse(JSON.parse(process.env.AGENT_MODELS ?? "[]"))
+        .filter(
+          ({ provider }) =>
+            provider !== "mock" || process.env.NODE_ENV === "test",
+        ),
+    },
   })
   const stop = async () => {
     try {

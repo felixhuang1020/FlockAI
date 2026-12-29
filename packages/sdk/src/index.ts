@@ -1,11 +1,34 @@
 import {
   type AgentSettings,
   agentDirectorySchema,
+  acceptProposalResultSchema,
+  agentProposalSchema,
   agentRecordSchema,
+  primaryEnsureResultSchema,
   agentRunAuditSchema,
   agentRunListSchema,
   agentRunSummarySchema,
+  type AttachmentInfo,
+  attachmentInfoSchema,
+  type AttachmentMime,
+  attachmentMimeSchema,
   apiErrorSchema,
+  attachmentUploadResponseSchema,
+  avatarUpdateResultSchema,
+  type CreateBotFromTemplateInput,
+  createBotFromTemplateResultSchema,
+  dismissProposalResultSchema,
+  botTemplateListSchema,
+  type ModelConnectionInput,
+  modelConnectionDtoSchema,
+  modelConnectionListSchema,
+  type ModelConnectionTestInput,
+  modelConnectionTestResultSchema,
+  type ModelConnectionUpdate,
+  forwardMessagesResultSchema,
+  type GroupSharedKind,
+  groupSharedPageSchema,
+  reactionResultSchema,
   contactPageSchema,
   conversationDetailSchema,
   conversationPageSchema,
@@ -15,8 +38,12 @@ import {
   type HistoryQuery,
   historyPageSchema,
   messageSchema,
+  messageSearchPageSchema,
   okSchema,
+  type PasswordChangeInput,
   readResultSchema,
+  revokeSessionResultSchema,
+  sessionListResponseSchema,
 } from "@flockai/protocol"
 import { withDeadline } from "@flockai/shared"
 
@@ -34,11 +61,12 @@ async function request<T>(
   schema: { parse(data: unknown): T },
   options: {
     body?: object
-    method?: "POST" | "PATCH" | "DELETE"
+    method?: "POST" | "PATCH" | "PUT" | "DELETE"
     signal?: AbortSignal
+    timeoutMs?: number
   } = {},
 ): Promise<T> {
-  return withDeadline(8_000, async (deadline) => {
+  return withDeadline(options.timeoutMs ?? 8_000, async (deadline) => {
     const { body, signal } = options
     const response = await fetch(path, {
       method: options.method ?? (body ? "POST" : "GET"),
@@ -59,13 +87,75 @@ async function request<T>(
   })
 }
 
-export function listConversations(cursor?: string, signal?: AbortSignal) {
-  const query = cursor
-    ? `?scope=all&cursor=${encodeURIComponent(cursor)}`
-    : "?scope=all"
-  return request(`${conversationsPath}${query}`, conversationPageSchema, {
-    signal,
+export function listConversations(
+  cursor?: string,
+  signal?: AbortSignal,
+  options: { archived?: boolean; offset?: number } = {},
+) {
+  const params = new URLSearchParams({ scope: "all" })
+  if (cursor) params.set("cursor", cursor)
+  if (options.archived) params.set("archived", "1")
+  if (options.offset !== undefined) params.set("offset", String(options.offset))
+  return request(`${conversationsPath}?${params}`, conversationPageSchema, {
+    ...(signal ? { signal } : {}),
   })
+}
+
+export const updateConversationPreferences = (
+  id: string,
+  body: {
+    pinned?: boolean
+    muted?: boolean
+    archived?: boolean
+    markedUnread?: boolean
+  },
+) =>
+  request(`${conversationPath(id)}/preferences`, conversationSchema, {
+    method: "PATCH",
+    body,
+  })
+
+export const updateGroupDetails = (
+  id: string,
+  body: {
+    title?: string
+    announcement?: string | null
+    avatarAttachmentId?: string | null
+    invitePolicy?: "admins" | "all"
+    editInfoPolicy?: "admins" | "all"
+  },
+) =>
+  request(conversationPath(id), conversationDetailSchema, {
+    method: "PATCH",
+    body,
+  })
+
+export function groupShared(
+  conversationId: string,
+  query: { kind: GroupSharedKind; limit?: number; cursor?: string },
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ kind: query.kind })
+  if (query.limit !== undefined) params.set("limit", String(query.limit))
+  if (query.cursor) params.set("cursor", query.cursor)
+  return request(
+    `${conversationPath(conversationId)}/shared?${params}`,
+    groupSharedPageSchema,
+    { signal },
+  )
+}
+
+export function setMessageReaction(
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+  active: boolean,
+) {
+  return request(
+    `${messagePath(conversationId)}/${encodeURIComponent(messageId)}/reactions`,
+    reactionResultSchema,
+    { method: "PUT", body: { emoji, active } },
+  )
 }
 
 export function startDirect(peerActorId: string) {
@@ -86,6 +176,7 @@ export function messageHistory(
   const params = new URLSearchParams()
   if (query.afterSeq !== undefined) params.set("afterSeq", query.afterSeq)
   if (query.beforeSeq !== undefined) params.set("beforeSeq", query.beforeSeq)
+  if (query.aroundSeq !== undefined) params.set("aroundSeq", query.aroundSeq)
   if (query.limit !== undefined) params.set("limit", String(query.limit))
   const search = params.size ? `?${params}` : ""
   return request(`${messagePath(conversationId)}${search}`, historyPageSchema, {
@@ -102,12 +193,81 @@ export function sendMessage(
     replyToMessageId?: string
     mentionActorIds?: string[]
     confirmedTools?: string[]
+    attachmentIds?: string[]
+    runMode?: "quick" | "smart"
   },
 ) {
   return request(messagePath(conversationId), messageSchema, { body: input })
 }
 
-export { compareSeq, type History, mergeHistory } from "./history"
+export function resolveUploadMimeType(
+  fileName: string,
+  browserType: string,
+): AttachmentMime | null {
+  const normalized = browserType.split(";")[0]?.trim().toLowerCase() ?? ""
+  const parsed = attachmentMimeSchema.safeParse(normalized)
+  if (parsed.success) return parsed.data
+  const ext = fileName.toLowerCase().split(".").pop() ?? ""
+  const byExt: Record<string, AttachmentMime> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+    gif: "image/gif",
+    pdf: "application/pdf",
+    txt: "text/plain",
+    md: "text/plain",
+  }
+  return byExt[ext] ?? null
+}
+
+export async function uploadAttachment(
+  file: File,
+  signal?: AbortSignal,
+  purpose: "chat" | "avatar" = "chat",
+): Promise<AttachmentInfo> {
+  const contentType = resolveUploadMimeType(file.name, file.type)
+  if (!contentType || file.size <= 0)
+    throw new ImRequestError(400, "INVALID_ATTACHMENT_TYPE")
+  const reservation = await request(
+    "/api/v1/attachments/upload",
+    attachmentUploadResponseSchema,
+    {
+      body: { fileName: file.name, contentType, sizeBytes: file.size, purpose },
+      timeoutMs: 15_000,
+      ...(signal ? { signal } : {}),
+    },
+  )
+  const upload = await withDeadline(90_000, (deadline) =>
+    fetch(reservation.uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Type": contentType },
+      body: file,
+      signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
+    }),
+  ).catch((error: unknown) => {
+    if (error instanceof ImRequestError) throw error
+    throw new ImRequestError(502, "ATTACHMENT_UPLOAD_FAILED")
+  })
+  if (!upload.ok)
+    throw new ImRequestError(upload.status, "ATTACHMENT_UPLOAD_FAILED")
+  return request(
+    `/api/v1/attachments/${encodeURIComponent(reservation.id)}/complete`,
+    attachmentInfoSchema,
+    { method: "POST", timeoutMs: 30_000, ...(signal ? { signal } : {}) },
+  )
+}
+
+export function attachmentDownloadUrl(id: string, download = false) {
+  return `/api/v1/attachments/${encodeURIComponent(id)}/download${download ? "?download=1" : ""}`
+}
+
+export {
+  applyReactionEvent,
+  compareSeq,
+  type History,
+  mergeHistory,
+} from "./history"
 export { type ConnectionStatus, connectIm, imSocketUrl } from "./socket"
 
 const conversationPath = (id: string) =>
@@ -213,4 +373,162 @@ export const getAgentRunAudit = (id: string) =>
   request(
     `/api/v1/agent-runs/${encodeURIComponent(id)}/audit`,
     agentRunAuditSchema,
+  )
+
+export const recallMessage = (conversationId: string, messageId: string) =>
+  request(
+    `${messagePath(conversationId)}/${encodeURIComponent(messageId)}/recall`,
+    messageSchema,
+    { method: "POST" },
+  )
+
+export const forwardMessages = (
+  targetConversationId: string,
+  messageIds: string[],
+) =>
+  request(
+    `${messagePath(targetConversationId)}/forward`,
+    forwardMessagesResultSchema,
+    { body: { targetConversationId, messageIds } },
+  )
+
+export function searchConversationMessages(
+  conversationId: string,
+  q: string,
+  beforeSeq?: string,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ q })
+  if (beforeSeq) params.set("beforeSeq", beforeSeq)
+  return request(
+    `${messagePath(conversationId)}/search?${params}`,
+    messageSearchPageSchema,
+    { ...(signal ? { signal } : {}) },
+  )
+}
+
+export function searchAllMessages(q: string, signal?: AbortSignal) {
+  return request(
+    `/api/v1/search/messages?q=${encodeURIComponent(q)}`,
+    messageSearchPageSchema,
+    { ...(signal ? { signal } : {}) },
+  )
+}
+
+export const updateUserAvatar = (attachmentId: string) =>
+  request("/api/v1/me/avatar", avatarUpdateResultSchema, {
+    body: { attachmentId },
+  })
+
+export const listModelConnections = (signal?: AbortSignal) =>
+  request("/api/v1/model-connections", modelConnectionListSchema, {
+    ...(signal ? { signal } : {}),
+  })
+
+export const createModelConnection = (body: ModelConnectionInput) =>
+  request("/api/v1/model-connections", modelConnectionDtoSchema, { body })
+
+export const updateModelConnection = (
+  id: string,
+  body: ModelConnectionUpdate,
+) =>
+  request(
+    `/api/v1/model-connections/${encodeURIComponent(id)}`,
+    modelConnectionDtoSchema,
+    {
+      method: "PATCH",
+      body,
+    },
+  )
+
+export const deleteModelConnection = (id: string) =>
+  request(`/api/v1/model-connections/${encodeURIComponent(id)}`, okSchema, {
+    method: "DELETE",
+  })
+
+export const testModelConnection = (body: ModelConnectionTestInput) =>
+  request("/api/v1/model-connections/test", modelConnectionTestResultSchema, {
+    body,
+    timeoutMs: 30_000,
+  })
+
+export const listBotTemplates = (signal?: AbortSignal) =>
+  request("/api/v1/agent-templates", botTemplateListSchema, {
+    ...(signal ? { signal } : {}),
+  })
+
+export const createBotFromTemplate = (body: CreateBotFromTemplateInput) =>
+  request(
+    "/api/v1/agent-templates/from-template",
+    createBotFromTemplateResultSchema,
+    { body, timeoutMs: 20_000 },
+  )
+
+export const listAccountSessions = async (signal?: AbortSignal) =>
+  (
+    await request(
+      "/api/v1/me/security/sessions",
+      sessionListResponseSchema,
+      signal ? { signal } : {},
+    )
+  ).items
+
+export const changeAccountPassword = (body: PasswordChangeInput) =>
+  request("/api/v1/me/security/password", okSchema, {
+    method: "POST",
+    body,
+    timeoutMs: 15_000,
+  })
+
+export const revokeAccountSession = (sessionId: string) =>
+  request(
+    `/api/v1/me/security/sessions/${encodeURIComponent(sessionId)}/revoke`,
+    revokeSessionResultSchema,
+    { method: "POST" },
+  )
+
+export const revokeOtherAccountSessions = () =>
+  request("/api/v1/me/security/sessions/revoke-others", okSchema, {
+    method: "POST",
+  })
+
+export const ensurePrimaryAgent = () =>
+  request("/api/v1/agents/primary/ensure", primaryEnsureResultSchema, {
+    method: "POST",
+    timeoutMs: 15_000,
+  })
+
+export const enableAgent = (id: string) =>
+  request(
+    `/api/v1/agents/${encodeURIComponent(id)}/enable`,
+    agentRecordSchema,
+    { method: "POST" },
+  )
+
+export const getAgentProposal = (id: string, signal?: AbortSignal) =>
+  request(
+    `/api/v1/agent-proposals/${encodeURIComponent(id)}`,
+    agentProposalSchema,
+    signal ? { signal } : {},
+  )
+
+export const acceptAgentProposal = (
+  id: string,
+  options?: { toolNames?: string[] },
+) =>
+  request(
+    `/api/v1/agent-proposals/${encodeURIComponent(id)}/accept`,
+    acceptProposalResultSchema,
+    {
+      method: "POST",
+      timeoutMs: 20_000,
+      ...(options?.toolNames ? { body: { toolNames: options.toolNames } } : {}),
+    },
+  )
+
+export const dismissAgentProposal = (id: string) =>
+  request(
+    `/api/v1/agent-proposals/${encodeURIComponent(id)}/dismiss`,
+    dismissProposalResultSchema,
+    { method: "POST", timeoutMs: 15_000 },
   )

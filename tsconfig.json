@@ -15,7 +15,8 @@
     "apps/worker/src/**/*.ts",
     "packages/**/*.ts",
     "tests/**/*.ts",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "scripts/**/*.ts"
   ],
   "exclude": ["**/node_modules", "**/dist"]
 }

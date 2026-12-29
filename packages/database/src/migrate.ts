@@ -10,7 +10,8 @@ try {
   })
   try {
     await migrate(drizzle(client), {
-      migrationsFolder: `${import.meta.dir}/../drizzle`,
+      migrationsFolder:
+        process.env.MIGRATIONS_FOLDER ?? `${import.meta.dir}/../drizzle`,
     })
     console.info("Database migrations applied")
   } finally {

@@ -1,42 +1,33 @@
 "use client"
 
-import type { AgentSettings } from "@flockai/protocol"
+import type { AgentAvatar, AgentSettings } from "@flockai/protocol"
 import {
   agentDirectory,
   archiveAgent,
+  attachmentDownloadUrl,
   saveAgent,
   startDirect,
 } from "@flockai/sdk"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import Link from "next/link"
 import { type FormEvent, useState } from "react"
+import { Avatar } from "@/components/avatar"
 import { IconBot, IconPlus, IconSparkles } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { AccountField } from "@/features/auth/account-field"
-import { cn } from "@/lib/utils"
+import { agentProfileCopy, fill, zhCN } from "@/lib/i18n/zh-cn"
 import { useChatState } from "./chat-state"
 import { detailPrefix, listKey } from "./history"
 
 export const directoryKey = ["agent-directory"] as const
-export const avatarLabels = {
-  orbit: "轨道",
-  spark: "星火",
-  leaf: "叶片",
-} as const
-export const avatarMarks = { orbit: "◎", spark: "✦", leaf: "❧" } as const
-
-export const avatarBadgeClass = {
-  orbit: "bg-[#e3effd] text-[#2a62c9] dark:bg-[#1b2c44]",
-  spark: "bg-[#f3e8fd] text-[#7b3fe4] dark:bg-[#2c203f]",
-  leaf: "bg-[#e2f6ec] text-[#087c45] dark:bg-[#193528]",
-} as const
-
 type Directory = Awaited<ReturnType<typeof agentDirectory>>
 type Agent = Directory["items"][number]
 
-export function AgentPanel({ onOpen }: { onOpen: () => void }) {
+export function AgentPanel({ onOpen }: { onOpen?: () => void }) {
   const cache = useQueryClient()
   const select = useChatState((store) => store.select)
   const [editing, setEditing] = useState<string>()
+  const [confirm, setConfirm] = useState<string>()
   const directory = useQuery({
     queryKey: directoryKey,
     queryFn: ({ signal }) => agentDirectory(signal),
@@ -45,7 +36,7 @@ export function AgentPanel({ onOpen }: { onOpen: () => void }) {
     mutationFn: startDirect,
     onSuccess: (conversation) => {
       select(conversation.id)
-      onOpen()
+      onOpen?.()
       return cache.invalidateQueries({ queryKey: listKey })
     },
   })
@@ -53,6 +44,7 @@ export function AgentPanel({ onOpen }: { onOpen: () => void }) {
     mutationFn: archiveAgent,
     onSuccess: async () => {
       setEditing(undefined)
+      setConfirm(undefined)
       await Promise.all([
         cache.invalidateQueries({ queryKey: directoryKey }),
         cache.invalidateQueries({ queryKey: listKey }),
@@ -60,102 +52,124 @@ export function AgentPanel({ onOpen }: { onOpen: () => void }) {
       ])
     },
   })
-  const [confirm, setConfirm] = useState<string>()
+
   if (directory.isPending)
-    return <p className="py-3 text-sm text-subtle">正在加载 Agent…</p>
+    return <p className="py-3 text-sm text-subtle">{zhCN.agents.loading}</p>
   if (directory.isError)
     return (
       <Button
         type="button"
         size="sm"
         variant="outline"
-        className="mt-3"
+        className="mt-3 rounded-lg"
         onClick={() => void directory.refetch()}
       >
-        重新加载 Agent
+        {zhCN.agents.loadFailed}
       </Button>
     )
-  const { items, models } = directory.data
+  const { items, models, connections } = directory.data
+  const enabledConnections = (connections ?? []).filter(
+    (connection) => connection.enabled,
+  )
+  const hasAnyModel = models.length > 0 || enabledConnections.length > 0
   const selected = items.find(({ id }) => id === editing)
+
   return (
-    <div className="flex flex-col gap-3 pt-3.5">
+    <div className="flex flex-col gap-4">
+      {items.length === 0 && editing === undefined && (
+        <div className="rounded-xl border border-dashed border-line bg-inset p-6 text-center text-sm text-subtle">
+          {zhCN.agents.listEmpty}
+        </div>
+      )}
       {items.length > 0 && (
-        <ul aria-label="我的 Agent" className="space-y-2">
+        <ul aria-label={zhCN.agents.mineTitle} className="flex flex-col gap-2">
           {items.map((agent) => (
             <li
               key={agent.id}
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-line-soft bg-surface p-2.5"
+              className="flex flex-wrap items-center gap-3 rounded-xl border border-line-soft bg-surface p-3"
             >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "grid size-9 shrink-0 place-items-center rounded-full text-base",
-                  avatarBadgeClass[agent.avatar],
-                )}
-              >
-                {avatarMarks[agent.avatar]}
-              </span>
+              <Avatar
+                name={agent.name}
+                shape={agent.avatar}
+                color={agent.color}
+                isAgent
+                image={
+                  agent.avatarAttachmentId
+                    ? attachmentDownloadUrl(agent.avatarAttachmentId)
+                    : undefined
+                }
+              />
               <span className="min-w-0 flex-1 wrap-anywhere text-sm font-semibold text-ink">
                 {agent.name}
               </span>
               {agent.enabled ? (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
                     size="sm"
+                    className="rounded-lg"
                     disabled={open.isPending}
-                    aria-label={`与 ${agent.name} 私聊`}
+                    aria-label={fill(zhCN.agents.chatWith, {
+                      name: agent.name,
+                    })}
                     onClick={() => open.mutate(agent.actorId)}
                   >
-                    开始私聊
+                    {zhCN.agents.startChat}
                   </Button>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    aria-label={`编辑 ${agent.name}`}
+                    className="rounded-lg"
+                    aria-label={fill(zhCN.agents.editItem, {
+                      name: agent.name,
+                    })}
                     onClick={() => {
                       setEditing(agent.id)
                       setConfirm(undefined)
                     }}
                   >
-                    编辑
+                    {zhCN.common.edit}
                   </Button>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="text-subtle"
-                    aria-label={`归档 ${agent.name}`}
+                    className="rounded-lg text-subtle"
+                    aria-label={fill(zhCN.agents.archiveItem, {
+                      name: agent.name,
+                    })}
                     onClick={() => setConfirm(agent.id)}
                   >
-                    归档
+                    {zhCN.agents.archiveShort}
                   </Button>
                 </div>
               ) : (
                 <span className="rounded-full bg-fill-soft px-2.5 py-1 text-xs text-subtle">
-                  已归档
+                  {zhCN.agents.archivedStatus}
                 </span>
               )}
               {confirm === agent.id && agent.enabled && (
-                <div className="flex basis-full flex-wrap items-center gap-2 rounded-lg bg-fill-soft p-2 text-xs text-subtle">
-                  <span>归档后保留历史，停止生成新回复。</span>
+                <div className="flex basis-full flex-wrap items-center gap-2 rounded-lg bg-fill-soft p-2.5 text-xs text-subtle">
+                  <span>{zhCN.runs.accessRevoked}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="destructive"
+                    className="rounded-lg"
                     disabled={archive.isPending}
                     onClick={() => archive.mutate(agent.id)}
                   >
-                    确认归档
+                    {zhCN.agents.confirmArchive}
                   </Button>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
+                    className="rounded-lg"
                     onClick={() => setConfirm(undefined)}
                   >
-                    取消
+                    {zhCN.common.cancel}
                   </Button>
                 </div>
               )}
@@ -165,33 +179,42 @@ export function AgentPanel({ onOpen }: { onOpen: () => void }) {
       )}
       {(open.isError || archive.isError) && (
         <p role="alert" className="text-sm text-destructive">
-          操作失败，请重试。
+          {zhCN.agents.saveFailed}
         </p>
       )}
       {editing === undefined && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="self-start"
-          disabled={!models.length}
-          onClick={() => setEditing("new")}
-        >
-          <IconPlus className="size-3.5" />
-          创建 Agent
-        </Button>
-      )}
-      {!models.length && (
-        <p className="flex items-start gap-2 rounded-xl bg-fill-soft px-3 py-2.5 text-xs leading-relaxed text-subtle">
-          <IconBot className="mt-0.5 size-4 shrink-0" />
-          当前实例尚未配置可用模型。
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="rounded-lg"
+            disabled={!hasAnyModel}
+            onClick={() => setEditing("new")}
+          >
+            <IconPlus className="size-4" />
+            {zhCN.agents.newAgent}
+          </Button>
+          {!hasAnyModel && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-subtle">
+              <IconBot className="size-4 shrink-0" />
+              <span>{zhCN.models.noModelsAvailable}</span>
+              <Link
+                href="/settings?tab=models"
+                className="font-medium text-brand-text underline underline-offset-2"
+              >
+                {zhCN.models.openSettings}
+              </Link>
+            </div>
+          )}
+        </div>
       )}
       {editing !== undefined && (
         <AgentForm
           key={editing}
           agent={selected}
           models={models}
+          connections={enabledConnections}
           close={() => setEditing(undefined)}
         />
       )}
@@ -199,13 +222,24 @@ export function AgentPanel({ onOpen }: { onOpen: () => void }) {
   )
 }
 
+type ModelConnectionOption = NonNullable<Directory["connections"]>[number]
+
+function platformProviderLabel(provider: string): string {
+  if (provider === "openai") return zhCN.models.providerOpenai
+  if (provider === "anthropic") return zhCN.models.providerAnthropic
+  if (provider === "openai-compatible") return zhCN.models.providerCompatible
+  return provider
+}
+
 function AgentForm({
   agent,
   models,
+  connections,
   close,
 }: {
   agent?: Agent
   models: Directory["models"]
+  connections: ModelConnectionOption[]
   close: () => void
 }) {
   const cache = useQueryClient()
@@ -223,48 +257,82 @@ function AgentForm({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    const model = models[Number(data.get("model"))]
+    const rawModelValue = String(data.get("model") ?? "")
+    const connection = rawModelValue.startsWith("conn:")
+      ? connections.find((item) => item.id === rawModelValue.slice(5))
+      : undefined
+    const index = Number(rawModelValue)
+    const platformModel =
+      Number.isInteger(index) && index >= 0 ? models[index] : undefined
+    const model = connection
+      ? {
+          provider: connection.provider,
+          model: connection.defaultModel,
+          modelConnectionId: connection.id,
+          apiProtocol: connection.apiProtocol,
+        }
+      : platformModel
     const avatar = data.get("avatar")
     if (
       !model ||
-      (avatar !== "orbit" && avatar !== "spark" && avatar !== "leaf")
+      typeof avatar !== "string" ||
+      (avatar && !(avatar in agentProfileCopy.shapes))
     )
       return
     save.mutate({
       name: String(data.get("name") ?? ""),
       instructions: String(data.get("instructions") ?? ""),
-      avatar,
+      ...(avatar ? { avatar: avatar as AgentAvatar } : {}),
       model,
       textStats: data.has("textStats"),
     })
   }
-  const selectedModel = models.findIndex(
+  const agentConnectionId =
+    agent &&
+    agent.model.provider !== "mock" &&
+    "modelConnectionId" in agent.model
+      ? agent.model.modelConnectionId
+      : undefined
+  const platformIndex = models.findIndex(
     (model) =>
       model.provider === agent?.model.provider &&
       model.model === agent.model.model,
   )
+  const defaultSelectValue = agentConnectionId
+    ? `conn:${agentConnectionId}`
+    : platformIndex >= 0
+      ? String(platformIndex)
+      : ""
+  const knownConnectionOption =
+    agentConnectionId &&
+    !connections.some((item) => item.id === agentConnectionId) ? (
+      <option value={`conn:${agentConnectionId}`} disabled>
+        {zhCN.models.statusDisabled} · {agent?.model.model}
+      </option>
+    ) : null
   return (
     <form
       onSubmit={submit}
-      className="flex flex-col gap-3 rounded-2xl border border-mint-strong bg-surface p-4"
+      className="flex max-w-xl flex-col gap-4 rounded-xl border border-line bg-inset p-4"
     >
       <p className="flex items-center gap-1.5 text-sm font-semibold text-brand-text">
         <IconSparkles className="size-4" />
-        {agent ? "编辑 Agent" : "创建新 Agent"}
+        {agent ? zhCN.agents.editAgent : zhCN.agents.createAgent}
       </p>
       <AccountField
         id="agent-name"
-        label="Agent 名称"
+        label={zhCN.agents.nameFieldLabel}
         name="name"
         defaultValue={agent?.name}
         required
         maxLength={80}
       />
       <label className="flex flex-col gap-2 text-sm font-medium text-ink">
-        人设
+        {zhCN.agents.personaFieldLabel}
         <textarea
           name="instructions"
-          className="rounded-xl border border-input bg-surface p-3 text-[15px] text-ink outline-none focus:border-primary/40 focus:ring-4 focus:ring-ring/15"
+          aria-label={zhCN.agents.personaFieldLabel}
+          className="rounded-lg border border-input bg-surface p-3 text-sm text-ink outline-none focus:border-primary/50"
           rows={3}
           defaultValue={agent?.instructions}
           required
@@ -272,31 +340,56 @@ function AgentForm({
         />
       </label>
       <label className="flex flex-col gap-2 text-sm font-medium text-ink">
-        模型
+        {zhCN.agents.modelLabel}
         <select
           name="model"
+          aria-label={zhCN.agents.modelLabel}
           required
-          className="h-11 rounded-xl border border-input bg-surface px-3 text-sm text-ink"
-          defaultValue={selectedModel < 0 ? "" : String(selectedModel)}
+          className="h-10 rounded-lg border border-input bg-surface px-3 text-sm text-ink"
+          defaultValue={defaultSelectValue}
         >
           <option value="" disabled>
-            选择模型
+            {zhCN.agents.modelLabel}
           </option>
-          {models.map((model, index) => (
-            <option key={`${model.provider}:${model.model}`} value={index}>
-              {model.provider} · {model.model}
-            </option>
-          ))}
+          {models.length > 0 && (
+            <optgroup label={zhCN.models.platformModels}>
+              {models.map((model, index) => (
+                <option key={`${model.provider}:${model.model}`} value={index}>
+                  {platformProviderLabel(model.provider)} · {model.model}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {connections.length > 0 && (
+            <optgroup label={zhCN.models.connectionModels}>
+              {connections.map((item) => (
+                <option key={item.id} value={`conn:${item.id}`}>
+                  {item.label} · {item.defaultModel}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {knownConnectionOption}
         </select>
+        <span className="text-xs font-normal text-subtle">
+          <Link
+            href="/settings?tab=models"
+            className="text-brand-text underline underline-offset-2"
+          >
+            {zhCN.models.openSettings}
+          </Link>
+        </span>
       </label>
       <label className="flex flex-col gap-2 text-sm font-medium text-ink">
-        头像
+        {zhCN.agents.avatarLabel}
         <select
           name="avatar"
-          className="h-11 rounded-xl border border-input bg-surface px-3 text-sm text-ink"
-          defaultValue={agent?.avatar ?? "orbit"}
+          aria-label={zhCN.agents.avatarLabel}
+          className="h-10 rounded-lg border border-input bg-surface px-3 text-sm text-ink"
+          defaultValue={agent?.avatar ?? ""}
         >
-          {Object.entries(avatarLabels).map(([key, label]) => (
+          <option value="">{agentProfileCopy.automatic}</option>
+          {Object.entries(agentProfileCopy.shapes).map(([key, label]) => (
             <option key={key} value={key}>
               {label}
             </option>
@@ -307,22 +400,33 @@ function AgentForm({
         <input
           type="checkbox"
           name="textStats"
-          className="size-4 accent-[#087c45]"
+          className="size-4 accent-primary"
           defaultChecked={agent?.textStats}
         />
-        允许使用只读文本统计
+        {zhCN.agents.textStatsOption}
       </label>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={save.isPending}>
-          保存 Agent
+        <Button
+          type="submit"
+          size="sm"
+          className="rounded-lg"
+          disabled={save.isPending}
+        >
+          {zhCN.agents.saveLabel}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={close}>
-          取消编辑
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="rounded-lg"
+          onClick={close}
+        >
+          {zhCN.common.cancel}
         </Button>
       </div>
       {save.isError && (
         <p role="alert" className="text-sm text-destructive">
-          无法保存 Agent，请检查设置。
+          {zhCN.agents.saveFailed}
         </p>
       )}
     </form>

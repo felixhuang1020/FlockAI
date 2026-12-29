@@ -68,6 +68,7 @@ export function toolLabel(
   name: string,
   registry: ToolRegistry = defaultToolRegistry,
 ): string {
+  if (name === "propose_agent") return "创建智能体提案"
   return (
     registry.get(name)?.label ??
     (name.startsWith("mcp__") ? "MCP 工具" : "受控工具")

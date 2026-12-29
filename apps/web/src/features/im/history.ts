@@ -1,6 +1,11 @@
 import { type History, mergeHistory, messageHistory } from "@flockai/sdk"
 
-export { compareSeq, type History, mergeHistory } from "@flockai/sdk"
+export {
+  applyReactionEvent,
+  compareSeq,
+  type History,
+  mergeHistory,
+} from "@flockai/sdk"
 
 import { type QueryClient, queryOptions } from "@tanstack/react-query"
 
@@ -18,6 +23,7 @@ export function historyOptions(id: string) {
         items: page.items,
         hasOlder: page.hasMore,
         coveredThrough: page.items.at(-1)?.seq ?? page.visibleAfterSeq ?? "0",
+        notices: page.notices ?? [],
         membershipVersion: page.membershipVersion ?? 1,
       }
     },
@@ -45,7 +51,9 @@ export async function catchUp(
       return
     }
     client.setQueryData<History>(historyKey(id), (snapshot) =>
-      snapshot ? mergeHistory(snapshot, page.items) : undefined,
+      snapshot
+        ? mergeHistory(snapshot, page.items, snapshot.hasOlder, page.notices)
+        : undefined,
     )
     const next = page.items.at(-1)?.seq
     if (!page.hasMore || !next) break

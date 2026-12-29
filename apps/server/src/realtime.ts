@@ -1,5 +1,9 @@
 import type { Auth } from "@flockai/auth"
-import { type Database, ensureHumanActor } from "@flockai/database"
+import {
+  type Database,
+  ensureHumanActor,
+  listActiveMembers,
+} from "@flockai/database"
 import type { Im } from "@flockai/im"
 import {
   type ImEvent,
@@ -29,6 +33,8 @@ type Connection = SocketIdentity & {
   runSnapshots: Map<string, { revision: number; output: string }>
   frames: number
   windowEnd: number
+  typingCount: number
+  typingWindowEnd: number
 }
 
 type SocketEnv = {
@@ -130,6 +136,8 @@ export function createRealtime({
           runSnapshots: new Map(),
           frames: 0,
           windowEnd: Date.now() + 10_000,
+          typingCount: 0,
+          typingWindowEnd: Date.now() + 10_000,
         }
         sockets.add(connection)
         actors.set(identity.actorId, sockets)
@@ -140,6 +148,65 @@ export function createRealtime({
       async onMessage(event) {
         const active = connection
         if (!active) return
+        let raw: unknown
+        if (typeof event.data === "string") {
+          try {
+            raw = JSON.parse(event.data)
+          } catch {
+            raw = undefined
+          }
+        }
+        if (
+          raw &&
+          typeof raw === "object" &&
+          (raw as { type?: unknown }).type === "typing"
+        ) {
+          const now = Date.now()
+          if (now >= active.typingWindowEnd) {
+            active.typingCount = 0
+            active.typingWindowEnd = now + 10_000
+          }
+          if (active.typingCount >= 10) return
+          active.typingCount++
+          const parsedTyping = socketInputSchema.safeParse(raw)
+          if (!parsedTyping.success || parsedTyping.data.type !== "typing") {
+            emit(active, { type: "error", code: "INVALID_FRAME" })
+            return
+          }
+          if (active.conversationId !== parsedTyping.data.conversationId) return
+          const conversationId = parsedTyping.data.conversationId
+          const isTyping = parsedTyping.data.isTyping
+          if (!(await validate(active))) return
+          const members = await listActiveMembers(db, conversationId)
+          const sender = members.find((m) => m.actorId === active.actorId)
+          if (!sender) return
+          const memberIds = new Set(members.map((m) => m.actorId))
+          const targets: Connection[] = []
+          for (const [actorId, sockets] of actors) {
+            if (actorId === active.actorId || !memberIds.has(actorId)) continue
+            for (const conn of sockets) {
+              if (conn.conversationId === conversationId) targets.push(conn)
+            }
+          }
+          await Promise.all(
+            targets.map(async (conn) => {
+              if (!(await validate(conn))) return
+              if (
+                conn.conversationId === conversationId &&
+                memberIds.has(conn.actorId)
+              )
+                emit(conn, {
+                  type: "typing",
+                  conversationId,
+                  actorId: active.actorId,
+                  name: sender.name.slice(0, 80),
+                  isTyping,
+                  occurredAt: new Date().toISOString(),
+                })
+            }),
+          )
+          return
+        }
         if (Date.now() >= active.windowEnd) {
           active.frames = 0
           active.windowEnd = Date.now() + 10_000
@@ -149,14 +216,6 @@ export function createRealtime({
           return
         }
 
-        let raw: unknown
-        if (typeof event.data === "string") {
-          try {
-            raw = JSON.parse(event.data)
-          } catch {
-            raw = undefined
-          }
-        }
         const parsed = socketInputSchema.safeParse(raw)
         if (!parsed.success) {
           emit(active, { type: "error", code: "INVALID_FRAME" })
@@ -176,7 +235,7 @@ export function createRealtime({
         const revision = ++active.revision
         active.conversationId = undefined
         active.runSnapshots.clear()
-        if (frame.type === "unsubscribe") return
+        if (frame.type === "unsubscribe" || frame.type === "typing") return
         if (!(await validate(active))) return
         const allowed = await im.subscribe(
           frame.conversationId,
@@ -287,11 +346,14 @@ export function createRealtime({
               connection.revision++
               connection.conversationId = undefined
             }
-            const legacyControl =
-              !connection.groupIm && authorized.type !== "message.created"
+            const timelineEvent =
+              authorized.type === "message.created" ||
+              authorized.type === "message.updated" ||
+              authorized.type === "reaction.updated"
+            const legacyControl = !connection.groupIm && !timelineEvent
             const frame: ImEvent =
               legacyControl ||
-              (authorized.type === "message.created" &&
+              (timelineEvent &&
                 connection.conversationId !== authorized.conversationId)
                 ? { ...authorized, type: "conversation.changed", payload: {} }
                 : authorized
