@@ -54,7 +54,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { fill, zhCN } from "@/lib/i18n/zh-cn"
 import { cn } from "@/lib/utils"
+import { isAgentModelUsable } from "./agent-model-label"
 import { AgentProfileDrawer } from "./agent-profile-drawer"
+import { AgentProposalCard } from "./agent-proposal-card"
 import {
   AgentReplyState,
   AgentToolSummary,
@@ -62,8 +64,7 @@ import {
   useAgentRuns,
 } from "./agent-runs"
 import { formatFileSize } from "./attachment-gallery"
-import { isAgentModelUsable } from "./agent-model-label"
-import { AgentProposalCard } from "./agent-proposal-card"
+import { BotChangeCards } from "./bot-change-cards"
 import { type LocalMessage, useChatState } from "./chat-state"
 import {
   emojiCategories,
@@ -72,9 +73,8 @@ import {
   readRecentEmojis,
   writeRecentEmojis,
 } from "./emoji-data"
-import { GroupDetailPanel } from "./group-detail-panel"
 import { useAgentDirectoryQuery } from "./group-controls"
-import { NoModelNoticeCard } from "./no-model-notice"
+import { GroupDetailPanel } from "./group-detail-panel"
 import {
   applyReactionEvent,
   catchUp,
@@ -96,6 +96,7 @@ import {
   pruneMentionsFromText,
   removeMentionFromText,
 } from "./message-utils"
+import { NoModelNoticeCard } from "./no-model-notice"
 
 const empty: LocalMessage[] = []
 
@@ -1656,6 +1657,19 @@ export function MessageTimeline({
                         <AgentToolSummary run={completed} />
                       </li>
                     )}
+                    {completed &&
+                      !group &&
+                      ownedAgentIds.has(completed.agentId) &&
+                      completed.tools.some(
+                        (tool) => tool.name === "propose_bot_change",
+                      ) && (
+                        <li className="ml-0 sm:ml-12">
+                          <BotChangeCards
+                            agentId={completed.agentId}
+                            runId={completed.id}
+                          />
+                        </li>
+                      )}
                     {completed?.proposals?.length ? (
                       <li className="ml-0 flex flex-col gap-2 sm:ml-12">
                         {completed.proposals.map((proposal) => (

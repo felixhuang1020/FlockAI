@@ -1,46 +1,50 @@
 import {
   type AgentSettings,
-  agentDirectorySchema,
+  type AttachmentInfo,
+  type AttachmentMime,
   acceptProposalResultSchema,
+  agentDirectorySchema,
+  agentMemoryListSchema,
+  agentMemoryNoteSchema,
   agentProposalSchema,
   agentRecordSchema,
-  primaryEnsureResultSchema,
   agentRunAuditSchema,
   agentRunListSchema,
   agentRunSummarySchema,
-  type AttachmentInfo,
-  attachmentInfoSchema,
-  type AttachmentMime,
-  attachmentMimeSchema,
   apiErrorSchema,
+  attachmentInfoSchema,
+  attachmentMimeSchema,
   attachmentUploadResponseSchema,
   avatarUpdateResultSchema,
-  type CreateBotFromTemplateInput,
-  createBotFromTemplateResultSchema,
-  dismissProposalResultSchema,
+  botChangeListSchema,
   botTemplateListSchema,
-  type ModelConnectionInput,
-  modelConnectionDtoSchema,
-  modelConnectionListSchema,
-  type ModelConnectionTestInput,
-  modelConnectionTestResultSchema,
-  type ModelConnectionUpdate,
-  forwardMessagesResultSchema,
-  type GroupSharedKind,
-  groupSharedPageSchema,
-  reactionResultSchema,
+  type CreateBotFromTemplateInput,
   contactPageSchema,
   conversationDetailSchema,
   conversationPageSchema,
   conversationSchema,
   conversationsPath,
+  createBotFromTemplateResultSchema,
+  dismissProposalResultSchema,
+  forwardMessagesResultSchema,
   friendPageSchema,
+  type GroupSharedKind,
+  groupSharedPageSchema,
   type HistoryQuery,
   historyPageSchema,
+  type ModelConnectionInput,
+  type ModelConnectionTestInput,
+  type ModelConnectionUpdate,
   messageSchema,
   messageSearchPageSchema,
+  modelConnectionDtoSchema,
+  modelConnectionListSchema,
+  modelConnectionTestResultSchema,
   okSchema,
   type PasswordChangeInput,
+  personaHistorySchema,
+  primaryEnsureResultSchema,
+  reactionResultSchema,
   readResultSchema,
   revokeSessionResultSchema,
   sessionListResponseSchema,
@@ -531,4 +535,49 @@ export const dismissAgentProposal = (id: string) =>
     `/api/v1/agent-proposals/${encodeURIComponent(id)}/dismiss`,
     dismissProposalResultSchema,
     { method: "POST", timeoutMs: 15_000 },
+  )
+
+const agentMemoryPath = (id: string) =>
+  `/api/v1/agents/${encodeURIComponent(id)}/memory`
+export const getAgentMemory = (id: string, signal?: AbortSignal) =>
+  request(agentMemoryPath(id), agentMemoryListSchema, { signal })
+export const setAgentMemoryEnabled = (id: string, enabled: boolean) =>
+  request(agentMemoryPath(id), okSchema, { method: "PATCH", body: { enabled } })
+export const saveAgentMemoryNote = (
+  id: string,
+  text: string,
+  noteId?: string,
+) =>
+  request(
+    `${agentMemoryPath(id)}/notes${noteId ? `/${encodeURIComponent(noteId)}` : ""}`,
+    agentMemoryNoteSchema,
+    { method: noteId ? "PATCH" : "POST", body: { text } },
+  )
+export const deleteAgentMemoryNote = (id: string, noteId: string) =>
+  request(
+    `${agentMemoryPath(id)}/notes/${encodeURIComponent(noteId)}`,
+    okSchema,
+    { method: "DELETE" },
+  )
+
+const botPath = (id: string) => `/api/v1/agents/${encodeURIComponent(id)}`
+export const getBotChanges = (id: string, signal?: AbortSignal) =>
+  request(`${botPath(id)}/change-proposals`, botChangeListSchema, { signal })
+export const decideBotChange = (
+  id: string,
+  proposalId: string,
+  action: "accept" | "dismiss",
+) =>
+  request(
+    `${botPath(id)}/change-proposals/${encodeURIComponent(proposalId)}/${action}`,
+    okSchema,
+    { method: "POST", body: {} },
+  )
+export const getPersonaHistory = (id: string, signal?: AbortSignal) =>
+  request(`${botPath(id)}/persona-history`, personaHistorySchema, { signal })
+export const rollbackPersona = (id: string, versionId: string) =>
+  request(
+    `${botPath(id)}/persona-history/${encodeURIComponent(versionId)}/rollback`,
+    okSchema,
+    { method: "POST", body: {} },
   )

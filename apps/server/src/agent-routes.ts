@@ -2,29 +2,33 @@ import {
   acceptProposalRecord,
   createAgentChatView,
   createAgentDirectory,
+  createAgentMemoryStore,
   createAgentRunStore,
+  createBotChangeStore,
   createModelConnectionStore,
   createTemplateBot,
-  dismissProposalRecord,
-  getAgentProposalDto,
-  ensurePrimaryBot,
   type Database,
+  dismissProposalRecord,
+  ensurePrimaryBot,
+  getAgentProposalDto,
   getAttachmentRecord,
 } from "@flockai/database"
 import type { Im } from "@flockai/im"
 import {
   type AgentModel,
-  agentLimitsSchema,
   acceptProposalInputSchema,
   acceptProposalResultSchema,
+  agentLimitsSchema,
+  agentMemoryInputSchema,
+  agentMemorySettingsSchema,
   agentProposalSchema,
   agentSettingsSchema,
   botTemplateListSchema,
   botTemplates,
-  dismissProposalResultSchema,
   conversationIdSchema,
   createBotFromTemplateInputSchema,
   createBotFromTemplateResultSchema,
+  dismissProposalResultSchema,
   findBotTemplate,
   isNoModelAgentModel,
   platformModelCatalogSchema,
@@ -60,6 +64,8 @@ export function mountAgentRoutes(
     JSON.parse(process.env.AGENT_LIMITS ?? "{}"),
   )
   const directory = createAgentDirectory(db)
+  const memory = createAgentMemoryStore(db)
+  const changes = createBotChangeStore(db)
   const modelConnections = createModelConnectionStore(db)
   const runs = createAgentRunStore(db)
   const views = createAgentChatView(db)
@@ -236,6 +242,105 @@ export function mountAgentRoutes(
       ? c.json(agent, 201)
       : failure(c, "AGENT_LIMIT", "Agent limit reached", 409)
   })
+  app.get("/api/v1/agents/:id/memory", identity, async (c) => {
+    const key = id(c)
+    if (!key.success) return invalid(c)
+    const result = await memory.list(owner(c), key.data)
+    return result ? c.json(result) : missing(c)
+  })
+  app.patch("/api/v1/agents/:id/memory", ...write, async (c) => {
+    const key = id(c)
+    const input = agentMemorySettingsSchema.safeParse(await readJson(c))
+    if (!key.success || !input.success) return invalid(c)
+    return (await memory.setEnabled(owner(c), key.data, input.data.enabled))
+      ? c.json({ ok: true })
+      : missing(c)
+  })
+  app.post("/api/v1/agents/:id/memory/notes", ...write, async (c) => {
+    const key = id(c)
+    const input = agentMemoryInputSchema.safeParse(await readJson(c))
+    if (!key.success || !input.success) return invalid(c)
+    const result = await memory.create(owner(c), key.data, input.data.text)
+    if (result.status === "missing") return missing(c)
+    if (result.status === "limit")
+      return failure(c, "AGENT_MEMORY_LIMIT", "Memory note limit reached", 409)
+    return c.json(result.note, 201)
+  })
+  app.patch("/api/v1/agents/:id/memory/notes/:noteId", ...write, async (c) => {
+    const key = id(c)
+    const note = conversationIdSchema.safeParse(c.req.param("noteId"))
+    const input = agentMemoryInputSchema.safeParse(await readJson(c))
+    if (!key.success || !note.success || !input.success) return invalid(c)
+    const result = await memory.update(
+      owner(c),
+      key.data,
+      note.data,
+      input.data.text,
+    )
+    return result ? c.json(result) : missing(c)
+  })
+  app.delete("/api/v1/agents/:id/memory/notes/:noteId", ...write, async (c) => {
+    const key = id(c)
+    const note = conversationIdSchema.safeParse(c.req.param("noteId"))
+    if (!key.success || !note.success) return invalid(c)
+    return (await memory.remove(owner(c), key.data, note.data))
+      ? c.json({ ok: true })
+      : missing(c)
+  })
+  app.get("/api/v1/agents/:id/change-proposals", identity, async (c) => {
+    const key = id(c)
+    if (!key.success) return invalid(c)
+    const result = await changes.list(owner(c), key.data)
+    return result ? c.json(result) : missing(c)
+  })
+  app.post(
+    "/api/v1/agents/:id/change-proposals/:proposalId/:action",
+    ...write,
+    async (c) => {
+      const key = id(c)
+      const proposal = conversationIdSchema.safeParse(c.req.param("proposalId"))
+      const action = c.req.param("action")
+      if (
+        !key.success ||
+        !proposal.success ||
+        !["accept", "dismiss"].includes(action)
+      )
+        return invalid(c)
+      const result = await changes.decide(
+        owner(c),
+        key.data,
+        proposal.data,
+        action === "accept",
+      )
+      if (result === "missing") return missing(c)
+      if (result !== "ok")
+        return failure(
+          c,
+          "BOT_CHANGE_CONFLICT",
+          "Proposal no longer applicable",
+          409,
+        )
+      return c.json({ ok: true })
+    },
+  )
+  app.get("/api/v1/agents/:id/persona-history", identity, async (c) => {
+    const key = id(c)
+    if (!key.success) return invalid(c)
+    const result = await changes.history(owner(c), key.data)
+    return result ? c.json(result) : missing(c)
+  })
+  app.post(
+    "/api/v1/agents/:id/persona-history/:versionId/rollback",
+    ...write,
+    async (c) => {
+      const key = id(c)
+      const version = conversationIdSchema.safeParse(c.req.param("versionId"))
+      if (!key.success || !version.success) return invalid(c)
+      return (await changes.rollback(owner(c), key.data, version.data))
+        ? c.json({ ok: true })
+        : missing(c)
+    },
+  )
   app.get("/api/v1/agents/:id", identity, async (c) => {
     const key = id(c)
     if (!key.success) return invalid(c)

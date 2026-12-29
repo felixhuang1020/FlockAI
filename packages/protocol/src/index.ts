@@ -42,8 +42,9 @@ export const meSchema = z.object({
 export type Me = z.infer<typeof meSchema>
 
 export * from "./agent"
+export * from "./agent-memory"
 export * from "./agent-templates"
 export * from "./im"
 export * from "./model-connections"
-export * from "./security"
 export * from "./proposals"
+export * from "./security"

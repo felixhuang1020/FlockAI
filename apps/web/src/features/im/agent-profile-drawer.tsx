@@ -3,9 +3,9 @@
 import {
   type AgentColor,
   type AgentSettings,
-  type Conversation,
   agentAvatarSchema,
   agentColorSchema,
+  type Conversation,
   findBotTemplate,
 } from "@flockai/protocol"
 import {
@@ -21,11 +21,19 @@ import { Avatar } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
 import { agentProfileCopy as copy, fill, zhCN } from "@/lib/i18n/zh-cn"
 import { cn } from "@/lib/utils"
+import { AgentMemoryPanel } from "./agent-memory-panel"
 import { modelDisplayLabel } from "./agent-model-label"
 import { directoryKey } from "./agent-panel"
+import { BotChangeCards, PersonaHistoryPanel } from "./bot-change-cards"
 import { detailKey, detailPrefix, listKey } from "./history"
 
-const tabs = ["about", "permissions", "preferences"] as const
+const tabs = [
+  "about",
+  "permissions",
+  "preferences",
+  "memory",
+  "personaHistory",
+] as const
 
 export function AgentProfileDrawer({
   agentId,
@@ -210,18 +218,23 @@ export function AgentProfileDrawer({
       data-agent-id={agentId}
     >
       <div className="flex flex-wrap gap-1 border-b border-line-soft pb-2">
-        {tabs.map((key) => (
-          <Button
-            key={key}
-            type="button"
-            size="sm"
-            variant={tab === key ? "secondary" : "ghost"}
-            aria-pressed={tab === key}
-            onClick={() => setTab(key)}
-          >
-            {copy[key]}
-          </Button>
-        ))}
+        {tabs
+          .filter(
+            (key) =>
+              (key !== "memory" && key !== "personaHistory") || !!profile,
+          )
+          .map((key) => (
+            <Button
+              key={key}
+              type="button"
+              size="sm"
+              variant={tab === key ? "secondary" : "ghost"}
+              aria-pressed={tab === key}
+              onClick={() => setTab(key)}
+            >
+              {copy[key]}
+            </Button>
+          ))}
       </div>
 
       {tab === "preferences" ? (
@@ -259,6 +272,16 @@ export function AgentProfileDrawer({
         <p className="text-sm text-subtle">{zhCN.agents.loading}</p>
       ) : !profile ? (
         <p className="text-sm text-subtle">{copy.hiddenProfile}</p>
+      ) : tab === "memory" ? (
+        <div className="space-y-3">
+          <BotChangeCards agentId={agentId} kind="memory" />
+          <AgentMemoryPanel key={agentId} agentId={agentId} />
+        </div>
+      ) : tab === "personaHistory" ? (
+        <div className="space-y-3">
+          <BotChangeCards agentId={agentId} kind="persona" />
+          <PersonaHistoryPanel key={agentId} agentId={agentId} />
+        </div>
       ) : tab === "about" ? (
         <section className="space-y-3 text-sm">
           {profile.description && !editing && (

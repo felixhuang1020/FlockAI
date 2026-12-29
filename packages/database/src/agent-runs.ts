@@ -1,11 +1,12 @@
 import {
   type AgentConfiguration,
-  type AgentRunMode,
   type AgentFailure,
   type AgentLimits,
   type AgentRunInput,
+  type AgentRunMode,
   agentConfigurationSchema,
   proposeAgentToolName,
+  proposeBotChangeToolName,
   submitAgentRunSchema,
 } from "@flockai/protocol"
 import {
@@ -31,9 +32,11 @@ import {
   sql,
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
-import { getMembership, lockConversation } from "./groups"
 import { readAgentConfiguration } from "./agent-configuration"
+import { ownerDirectBotAccess, ownerDirectMemory } from "./agent-memory"
 import { checkPrimaryOwnerDirectAccess } from "./agent-proposals"
+import { proposeBotChange } from "./bot-changes"
+import { getMembership, lockConversation } from "./groups"
 import type { Database } from "./index"
 import { appendMessage, type Transaction } from "./message-write"
 import {
@@ -309,9 +312,15 @@ export async function enqueueAgentRun(
     runMode !== "quick" &&
     access.isPrimary &&
     (await checkPrimaryOwnerDirectAccess(tx, input)).eligible
-  const allowedTools = proposeEligible
-    ? [...new Set([...baseAllowedTools, proposeAgentToolName])].sort()
-    : baseAllowedTools
+  const changeEligible =
+    runMode !== "quick" && !!(await ownerDirectBotAccess(tx, input))
+  const allowedTools = [
+    ...new Set([
+      ...baseAllowedTools,
+      ...(proposeEligible ? [proposeAgentToolName] : []),
+      ...(changeEligible ? [proposeBotChangeToolName] : []),
+    ]),
+  ].sort()
   const [created] = await tx
     .insert(agentRuns)
     .values({
@@ -686,6 +695,33 @@ export function createAgentRunStore(
         return rows.reverse()
       })
     },
+    async changeAvailable(claim: AgentClaim) {
+      return db.transaction(async (tx) => {
+        const run = await lockClaim(tx, claim)
+        return (
+          !!run &&
+          run.allowedTools.includes(proposeBotChangeToolName) &&
+          (await stillAuthorized(tx, run)) &&
+          !!(await ownerDirectBotAccess(tx, run))
+        )
+      })
+    },
+    proposeChange: (claim: AgentClaim, input: unknown) =>
+      proposeBotChange(db, claim.runId, claim.leaseId, input),
+    async memory(claim: AgentClaim) {
+      return db.transaction(async (tx) => {
+        const run = await lockClaim(tx, claim)
+        if (!run) return []
+        const access = await activeAccess(tx, run)
+        if (
+          !access ||
+          !isAccessCurrent(run, access) ||
+          access.conversationType !== "direct"
+        )
+          return []
+        return ownerDirectMemory(tx, run)
+      })
+    },
     async check(claim: AgentClaim) {
       return db.transaction(async (tx) => {
         const run = await lockClaim(tx, claim)
@@ -774,6 +810,8 @@ export function createAgentRunStore(
           // Harness-only primary-bot tool: never reads or requires agent_tool_permissions.
           const gate = await checkPrimaryOwnerDirectAccess(tx, run)
           if (!gate.eligible) return undefined
+        } else if (name === proposeBotChangeToolName) {
+          if (!(await ownerDirectBotAccess(tx, run))) return undefined
         } else {
           if (
             !canExecuteTool({

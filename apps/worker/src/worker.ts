@@ -1,13 +1,14 @@
 import {
   AgentExecutionError,
+  createBotChangeToolDefinition,
   createProposeAgentToolDefinition,
   executeAgent,
   type ModelResolver,
 } from "@flockai/agent"
 import {
   type AgentRunStore,
-  type Database,
   checkPrimaryOwnerDirectAccess,
+  type Database,
   resolveAndCreateProposal,
 } from "@flockai/database"
 import {
@@ -15,6 +16,7 @@ import {
   agentJobSchema,
   type PlatformModelCatalogEntry,
   proposeAgentToolName,
+  proposeBotChangeToolName,
 } from "@flockai/protocol"
 import { defaultToolRegistry, type ToolRegistry } from "@flockai/tools"
 import { DelayedError, Queue, Worker } from "bullmq"
@@ -168,8 +170,32 @@ export function createAgentWorker({
               (name) => name !== proposeAgentToolName,
             )
           }
+          if (
+            !group &&
+            runMode !== "quick" &&
+            (await store.changeAvailable(claim))
+          ) {
+            const changeDef = createBotChangeToolDefinition((input) =>
+              store.proposeChange(claim, input),
+            )
+            const inner = effectiveRegistry
+            effectiveRegistry = {
+              get: (name) =>
+                name === proposeBotChangeToolName ? changeDef : inner.get(name),
+              has: (name) =>
+                name === proposeBotChangeToolName || inner.has(name),
+              names: () => [
+                ...new Set([...inner.names(), proposeBotChangeToolName]),
+              ],
+            }
+          } else {
+            effectiveAllowedTools = effectiveAllowedTools.filter(
+              (name) => name !== proposeBotChangeToolName,
+            )
+          }
           return executeAgent({
             history,
+            memory: group ? [] : await store.memory(claim),
             group,
             registry: effectiveRegistry,
             limits: runLimits,

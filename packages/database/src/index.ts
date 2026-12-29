@@ -54,7 +54,10 @@ export function openReadinessProbe(databaseUrl: string | undefined) {
             and to_regclass('flockai.message_mentions') is not null
             and to_regclass('flockai.attachments') is not null
             and to_regclass('flockai.message_reactions') is not null
-            and to_regclass('flockai.group_notices') is not null as migrated`,
+            and to_regclass('flockai.group_notices') is not null
+            and to_regclass('flockai.agent_memory_notes') is not null
+            and to_regclass('flockai.bot_change_proposals') is not null
+            and to_regclass('flockai.persona_versions') is not null as migrated`,
         )
         .then(([row]) => {
           if (!row?.migrated) {
@@ -77,7 +80,11 @@ export {
   createAgentDirectory,
   createAgentInTransaction,
 } from "./agent-chat"
-export { ensurePrimaryBot } from "./primary-agent"
+export {
+  createAgentMemoryStore,
+  ownerDirectBotAccess,
+  ownerDirectMemory,
+} from "./agent-memory"
 export {
   checkPrimaryOwnerDirectAccess,
   resolveAndCreateProposal,
@@ -100,6 +107,7 @@ export {
   lockAttachableRows,
   rejectAttachmentRecord,
 } from "./attachments"
+export { createBotChangeStore, proposeBotChange } from "./bot-changes"
 export {
   actorDisplayName,
   escapeLikePattern,
@@ -118,6 +126,7 @@ export {
   respondToFriend,
   searchContacts,
 } from "./friends"
+export { listGroupShared } from "./group-collab"
 export {
   changeGroupMember,
   createGroup,
@@ -126,7 +135,6 @@ export {
   lockConversation,
   updateReadCursor,
 } from "./groups"
-export { listGroupShared } from "./group-collab"
 export {
   chatRunTriggerVisible,
   findVisibleSourceMessages,
@@ -145,6 +153,7 @@ export {
   readOutboxBatch,
   visibleReply,
 } from "./im"
+export { ensurePrimaryBot } from "./primary-agent"
 export {
   acceptProposalRecord,
   dismissProposalRecord,

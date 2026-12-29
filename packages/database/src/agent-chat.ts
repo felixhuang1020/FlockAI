@@ -1,8 +1,8 @@
 import {
   type AgentRunSummary,
   type AgentSettings,
-  agentRunAuditSchema,
   agentProposalSchema,
+  agentRunAuditSchema,
   agentRunSummarySchema,
 } from "@flockai/protocol"
 import {
@@ -25,16 +25,17 @@ import { leastUsedAppearance } from "./agent-appearance"
 import { readAgentConfiguration } from "./agent-configuration"
 import { toProposalDto } from "./agent-proposals"
 import type { AgentRun } from "./agent-runs"
+import { recordPersonaVersion } from "./bot-changes"
 import type { Database } from "./index"
 import type { Transaction } from "./message-write"
 import {
   actors,
+  agentDisplayName,
+  agentProposals,
   agentRunEvents,
   agentRuns,
   agents,
   agentToolPermissions,
-  agentProposals,
-  agentDisplayName,
   attachments,
   conversationMembers,
   messages,
@@ -101,6 +102,8 @@ async function applySettings(
     .where(eq(agents.id, id))
   if (!existingRow) throw new Error("Agent configuration missing")
   const preserved = readAgentConfiguration(existingRow.configuration)
+  if (preserved.instructions !== instructions)
+    await recordPersonaVersion(tx, id, preserved.instructions, "manual")
   await tx
     .update(agents)
     .set({

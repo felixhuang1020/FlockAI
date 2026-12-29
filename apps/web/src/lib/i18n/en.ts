@@ -866,6 +866,39 @@ export const enAgentProfileCopy: AgentProfileCopy = {
   about: "About",
   permissions: "Permissions & Data",
   preferences: "Preferences",
+  memory: "Memory",
+  personaHistory: "Persona history",
+  personaCurrent: "Current persona",
+  personaEmpty: "No previous versions",
+  personaRestore: "Restore this version",
+  personaRestoreConfirm:
+    "Restore this persona? The current one will be kept in history.",
+  changeMemoryTitle: "New memory suggestion",
+  changePersonaTitle: "Persona change suggestion",
+  changeNotice: "This is a proposal only. Nothing changes until you confirm.",
+  changePersonaWarning:
+    "The persona applies to both private and group chats. Do not include private notes or sensitive information.",
+  changeAccept: "Confirm change",
+  changeDismiss: "Dismiss suggestion",
+  changeAccepted: "Change confirmed and saved.",
+  changeDismissed: "Suggestion dismissed.",
+  changeError:
+    "Change failed: the proposal may have expired, memory may be disabled, the persona may have changed, or the limit was reached.",
+
+  memoryNotice:
+    "When enabled, notes are sent to the configured model only in your private chat with this bot, never in groups. Do not store passwords or keys.",
+  memoryEnabled: "Enable memory in private chat",
+  memoryEmpty: "No memory notes yet",
+  memoryText: "Memory note content",
+  memoryAdd: "Add note",
+  memoryEdit: "Edit note",
+  memorySave: "Save note",
+  memoryDelete: "Permanently delete note",
+  memoryDeleteConfirm:
+    "Permanently delete this note? Content already sent to the model cannot be recalled.",
+  memoryError: "Memory operation failed. Check your input or try again.",
+  memoryLimit: "Up to 32 notes, 500 characters each.",
+
   description: "Role summary",
   color: "Color",
   automatic: "Auto-assigned",

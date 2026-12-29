@@ -6,7 +6,7 @@ const pngBuffer = Buffer.from(
   "base64",
 )
 
-test("Agent profile drawer exposes three real tabs with look editing, avatar upload and tool grant confirmation and no memory placeholder", async ({
+test("Agent profile drawer supports private memory CRUD, look editing, avatar upload and tool grant confirmation", async ({
   page,
 }) => {
   test.setTimeout(60_000)
@@ -65,7 +65,54 @@ test("Agent profile drawer exposes three real tabs with look editing, avatar upl
   await expect(
     drawer.getByRole("button", { name: "会话偏好", exact: true }),
   ).toBeVisible()
-  await expect(drawer.getByRole("button", { name: /记忆/ })).toHaveCount(0)
+  await drawer.getByRole("button", { name: "记忆", exact: true }).click()
+  await expect(drawer.getByText("暂无记忆便签")).toBeVisible()
+  const enabled = drawer.getByLabel("在私聊中启用记忆")
+  await expect(enabled).not.toBeChecked()
+  await enabled.check()
+  await expect(enabled).toBeChecked()
+  await drawer.getByLabel("记忆便签内容").fill("偏好简明回答")
+  await drawer.getByRole("button", { name: "添加便签" }).click()
+  await expect(drawer.getByText("偏好简明回答", { exact: true })).toBeVisible()
+  await drawer.getByRole("button", { name: "编辑便签" }).click()
+  await drawer.getByLabel("记忆便签内容").fill("偏好详细回答")
+  await drawer.getByRole("button", { name: "保存便签" }).click()
+  await expect(drawer.getByText("偏好详细回答", { exact: true })).toBeVisible()
+  await drawer.getByRole("button", { name: "永久删除便签" }).click()
+  await drawer.getByRole("button", { name: "永久删除便签" }).click()
+  await expect(drawer.getByText("暂无记忆便签")).toBeVisible()
+  await drawer.getByRole("button", { name: "简介", exact: true }).click()
+
+  // Human persona edits produce a recoverable historical version.
+  const updatePersona = await page.request.patch(`/api/v1/agents/${bot.id}`, {
+    headers: { Origin: origin },
+    data: {
+      name: "抽屉造型助手",
+      instructions: "暂时使用详细回答。",
+      description: "初始职责简介",
+      model: { provider: "mock", model: "local" },
+      textStats: false,
+    },
+  })
+  expect(updatePersona.ok()).toBe(true)
+  await drawer.getByRole("button", { name: "人设历史", exact: true }).click()
+  await expect(
+    drawer.getByText("暂时使用详细回答。", { exact: true }),
+  ).toBeVisible()
+  await drawer.getByRole("button", { name: "恢复此版本", exact: true }).click()
+  await drawer.getByRole("button", { name: "恢复此版本", exact: true }).click()
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `/api/v1/agents/${bot.id}/persona-history`,
+      )
+      return ((await response.json()) as { instructions: string }).instructions
+    })
+    .toBe("简洁回答用户。")
+  await expect(
+    drawer.getByText("简洁回答用户。", { exact: true }).first(),
+  ).toBeVisible()
+  await drawer.getByRole("button", { name: "简介", exact: true }).click()
 
   // About tab: edit shape, color, description and add skills up to max 3.
   await drawer.getByRole("button", { name: "编辑资料与造型" }).click()

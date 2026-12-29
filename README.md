@@ -382,6 +382,12 @@ M7.5 新增/扩展的 HTTP 接口（均要求会话 Cookie，写接口校验 `Or
 
 详细权限与边界设计见 [ADR 0007](./docs/adr/0007-m7-5-chat-foundation-and-visual-system.md)。
 
+## 可控记忆与人设历史（M8，待验收）
+
+在自己的智能体私聊打开「会话详情」→「记忆」，可手动添加、编辑、永久删除便签以及切换私聊记忆开关（默认关闭）。智能协作模式可提出新增记忆或修改自身人设的建议，必须由本人确认；「人设历史」允许回滚。群聊不读取私人记忆。人设本身适用于群聊及私聊，不应保存敏感资料。
+
+需要本地审核并应用新增迁移 0016、0017；无新环境变量或新服务。未来向量检索优先考虑 PostgreSQL + pgvector，本阶段不需要向量扩展。详见 [ADR 0014](./docs/adr/0014-owner-controlled-memory-and-persona.md) 与 ROADMAP M8。已在隔离 PostgreSQL/Redis/RustFS 环境通过全量单元、集成与浏览器 E2E 验收，尚未发布。
+
 ## 自托管部署（Docker Compose）
 
 M7 提供 `compose.prod.yaml` 完整单机编排：Web（Next standalone）、Server、Worker、PostgreSQL 18.7、Redis 7.4.9（启用密码与 AOF）、RustFS 1.1.0（Apache-2.0）以及 Caddy 2.10.2（自动 ACME HTTPS、反向代理 REST/WS/WSS 与存储域反代）。所有应用镜像与 Caddy 均非 root 运行，内部服务不暴露宿主机端口，一次性 `init` 服务先执行数据库迁移与建桶/CORS，再启动业务服务。

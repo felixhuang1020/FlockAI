@@ -1,8 +1,6 @@
 import { expect, type Page, test } from "@playwright/test"
 import { noModelAgentModel } from "../../packages/protocol/src/index"
 
-const origin = "http://127.0.0.1:3300"
-
 async function register(page: Page, name: string) {
   await page.goto("/register")
   await page.getByLabel("显示名").fill(name)

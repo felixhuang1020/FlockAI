@@ -1,8 +1,8 @@
 import type {
   AgentColor,
-  AgentProposalPayload,
   AgentConfiguration,
   AgentFailure,
+  AgentProposalPayload,
 } from "@flockai/protocol"
 import { sql } from "drizzle-orm"
 import {
@@ -512,6 +512,7 @@ export const agents = flockai.table(
     avatarAttachmentId: uuid("avatar_attachment_id").references(
       (): AnyPgColumn => attachments.id,
     ),
+    memoryEnabled: boolean("memory_enabled").notNull().default(false),
     isPrimary: boolean("is_primary").notNull().default(false),
     createdByAgentId: uuid("created_by_agent_id").references(
       (): AnyPgColumn => agents.id,
@@ -530,6 +531,30 @@ export const agents = flockai.table(
     check(
       "agents_color_palette",
       sql`${table.color} in ('clay','fern','fjord','mauve','ochre','slate','rose','teal','indigo','olive')`,
+    ),
+  ],
+)
+
+export const agentMemoryNotes = flockai.table(
+  "agent_memory_notes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    createdAt: time("created_at").notNull().defaultNow(),
+    updatedAt: time("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("agent_memory_notes_agent_idx").on(
+      table.agentId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      "agent_memory_note_length",
+      sql`char_length(trim(${table.text})) between 1 and 500`,
     ),
   ],
 )
@@ -703,6 +728,74 @@ export const agentProposals = flockai.table(
     check(
       "agent_proposals_hash_len",
       sql`char_length(${table.proposalHash}) = 64`,
+    ),
+  ],
+)
+
+export const botChangeProposals = flockai.table(
+  "bot_change_proposals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["memory", "persona"] }).notNull(),
+    text: text("text"),
+    baseHash: text("base_hash").notNull(),
+    proposalHash: text("proposal_hash").notNull(),
+    status: text("status", { enum: ["pending", "accepted", "dismissed"] })
+      .notNull()
+      .default("pending"),
+    createdAt: time("created_at").notNull().defaultNow(),
+    expiresAt: time("expires_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("bot_change_proposals_run_hash_idx").on(
+      table.runId,
+      table.proposalHash,
+    ),
+    index("bot_change_proposals_agent_idx").on(table.agentId, table.createdAt),
+    check("bot_change_kind", sql`${table.kind} in ('memory','persona')`),
+    check(
+      "bot_change_status",
+      sql`${table.status} in ('pending','accepted','dismissed')`,
+    ),
+    check(
+      "bot_change_content",
+      sql`(${table.status} = 'pending' and ${table.text} is not null and char_length(${table.text}) between 1 and case when ${table.kind} = 'memory' then 500 else 4000 end) or (${table.status} <> 'pending' and ${table.text} is null)`,
+    ),
+  ],
+)
+
+export const personaVersions = flockai.table(
+  "persona_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    instructions: text("instructions").notNull(),
+    source: text("source", {
+      enum: ["manual", "proposal", "rollback"],
+    }).notNull(),
+    createdAt: time("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("persona_versions_agent_idx").on(
+      table.agentId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      "persona_version_length",
+      sql`char_length(${table.instructions}) between 1 and 4000`,
+    ),
+    check(
+      "persona_version_source",
+      sql`${table.source} in ('manual','proposal','rollback')`,
     ),
   ],
 )

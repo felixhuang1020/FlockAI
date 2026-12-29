@@ -10,8 +10,8 @@ import {
   primaryBotPreset,
   primaryEnsureResultSchema,
 } from "@flockai/protocol"
-import { SQL } from "bun"
 import { MockLanguageModelV4 } from "ai/test"
+import { SQL } from "bun"
 import { createApp } from "../../apps/server/src/app"
 import { readImConfig } from "../../apps/server/src/config"
 import { createRealtime } from "../../apps/server/src/realtime"
@@ -407,6 +407,17 @@ describe("MS7-01 primary bot identity and idempotent ensure", () => {
     )
     expect(upd.status).toBe(200)
 
+    const memoryPath = `/api/v1/agents/${ensured.agent.id}/memory`
+    expect(
+      (
+        await call("POST", `${memoryPath}/notes`, user.cookie, {
+          text: "用户确认的私人便签",
+        })
+      ).status,
+    ).toBe(201)
+    expect(
+      (await call("PATCH", memoryPath, user.cookie, { enabled: true })).status,
+    ).toBe(200)
     const mockP = modelOf("主智能体回复")
     const settledP = await runOneBotWithMock({
       agentId: ensured.agent.id,
@@ -422,6 +433,7 @@ describe("MS7-01 primary bot identity and idempotent ensure", () => {
     expect(typeof pSys).toBe("string")
     expect(String(pSys).startsWith(PRIMARY_STEWARD_PROMPT)).toBe(true)
     expect(String(pSys).includes(customInstruction)).toBe(true)
+    expect(String(pSys)).toContain("用户确认的私人便签")
     const pCfgRows = await sql`
       select configuration from flockai.agent_runs where id = ${settledP.id}
     `
@@ -453,5 +465,6 @@ describe("MS7-01 primary bot identity and idempotent ensure", () => {
     const oSys = String(must(oPrompt.find((m) => m.role === "system")?.content))
     expect(oSys.startsWith("普通机器人独立人设")).toBe(true)
     expect(oSys).not.toContain(PRIMARY_STEWARD_PROMPT)
+    expect(oSys).not.toContain("用户确认的私人便签")
   }, 40_000)
 })
